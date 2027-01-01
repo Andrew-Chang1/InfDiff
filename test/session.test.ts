@@ -20,7 +20,7 @@ it("compares passwords exactly and never accepts an unset one", () => {
 it("stays locked in production until a password is set", () => {
   expect(wall({ NODE_ENV: "production" })).toBe("unset");
   expect(wall({ NODE_ENV: "development" })).toBe("open");
-  expect(wall({ NODE_ENV: "development", TEAM_PASSCODE: "x" })).toBe("on");
+  expect(wall({ NODE_ENV: "development", SECRET_KEY: "x" })).toBe("on");
 });
 
 it("only sends people to pages on this site", () => {

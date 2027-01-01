@@ -16,7 +16,7 @@ export function gate(req: Request): Response | null {
 }
 
 /** Claude calls cost money, so they need a passcode in front of them. */
-export const mayUseClaude = () => !!process.env.TEAM_PASSCODE && !!process.env.ANTHROPIC_API_KEY;
+export const mayUseClaude = () => !!process.env.SECRET_KEY && !!process.env.ANTHROPIC_API_KEY;
 
 export function failure(e: unknown): Response {
   if (e instanceof OpError) return Response.json({ error: e.message }, { status: 400 });

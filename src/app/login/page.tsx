@@ -11,7 +11,7 @@ export default async function Login({ searchParams }: { searchParams: Promise<Re
       <main className="center">
         <h1 className="wordmark">InfDiff</h1>
         <h2>This map is locked</h2>
-        <p>No password has been set up yet. The site&apos;s owner needs to add TEAM_PASSCODE in the Vercel project&apos;s environment variables, then redeploy.</p>
+        <p>No password has been set up yet. The site&apos;s owner needs to add SECRET_KEY in the Vercel project&apos;s environment variables, then redeploy.</p>
       </main>
     );
   return (

@@ -8,22 +8,22 @@ const same = (a: string, b: string) => timingSafeEqual(digest(a), digest(b));
 
 /** "open" exists for local development only: a deployed site without a password stays shut. */
 export function wall(env: Record<string, string | undefined> = process.env): "on" | "open" | "unset" {
-  if (env.TEAM_PASSCODE) return "on";
+  if (env.SECRET_KEY) return "on";
   return env.NODE_ENV === "production" ? "unset" : "open";
 }
 
-export const isPassword = (given: string, real = process.env.TEAM_PASSCODE) => !!real && same(given, real);
+export const isPassword = (given: string, real = process.env.SECRET_KEY) => !!real && same(given, real);
 
 // Signed with the password itself, so changing the password signs everyone out.
 const sign = (expires: string, secret: string) =>
   createHmac("sha256", digest(`infdiff session ${secret}`)).update(expires).digest("base64url");
 
-export function createSession(secret = process.env.TEAM_PASSCODE!, now = Date.now()) {
+export function createSession(secret = process.env.SECRET_KEY!, now = Date.now()) {
   const expires = String(now + SESSION_SECONDS * 1000);
   return `${expires}.${sign(expires, secret)}`;
 }
 
-export function validSession(token: string | undefined, secret = process.env.TEAM_PASSCODE, now = Date.now()) {
+export function validSession(token: string | undefined, secret = process.env.SECRET_KEY, now = Date.now()) {
   const m = /^(\d{1,15})\.([\w-]{43})$/.exec(token ?? "");
   return !!secret && !!m && Number(m[1]) > now && same(m[2], sign(m[1], secret));
 }

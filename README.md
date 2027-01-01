@@ -15,7 +15,7 @@ There is no login in development. With no settings it opens in **demo mode**: a 
 
 ## The login wall
 
-A deployed site shows nothing until someone enters the password. Set it in Vercel under **Settings, Environment Variables** as `TEAM_PASSCODE`, then redeploy. Until it is set, the site stays locked. A login lasts 30 days on each device, and changing the password signs everyone out. Never put the password in this repository.
+A deployed site shows nothing until someone enters the password. Set it in Vercel under **Settings, Environment Variables** as `SECRET_KEY`, then redeploy. Until it is set, the site stays locked. A login lasts 30 days on each device, and changing the password signs everyone out. Never put the password in this repository.
 
 ## Turn on the shared team map
 
