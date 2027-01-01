@@ -16,6 +16,8 @@ interface Common {
   me: Me;
   name: string;
   onClose(): void;
+  /** True on someone's own map, where there are no teammates to address. */
+  personal: boolean;
 }
 
 export function matchPieces(pieces: Piece[], q: string): Piece[] {
@@ -39,8 +41,8 @@ export function matchPieces(pieces: Piece[], q: string): Piece[] {
 }
 
 export function PiecePanel({
-  piece, state, colors, run, me, name, onClose, onOpen, onOpenLink,
-}: Common & { piece: Piece; onOpen(id: string): void; onOpenLink(id: string): void }) {
+  piece, state, colors, run, me, name, personal, onClose, onOpen, onOpenLink, elsewhere, onCopy,
+}: Common & { piece: Piece; onOpen(id: string): void; onOpenLink(id: string): void; elsewhere: boolean; onCopy(): Promise<void> | void }) {
   const [editing, setEditing] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [removing, setRemoving] = useState(false);
@@ -76,29 +78,35 @@ export function PiecePanel({
         <button className="icon" onClick={onClose} aria-label="Close details"><Icon name="close" /></button>
       </div>
       {editing ? (
-        <EditPiece piece={piece} topics={[...colors.keys()]} name={name} onCancel={() => setEditing(false)}
+        <EditPiece piece={piece} personal={personal} topics={[...colors.keys()]} name={name} onCancel={() => setEditing(false)}
           onSave={async (v) => (await act((by) => ({ type: "editPiece", pieceId: piece.id, by, ...v }))) && setEditing(false)} />
       ) : (
         <>
           <h2>{piece.title}</h2>
-          <p className="meta">Shared by {main.sharedBy}, {ago(piece.createdAt)}</p>
+          <p className="meta">{personal ? "Added" : `Shared by ${main.sharedBy},`} {ago(piece.createdAt)}</p>
           {main.url && (
             <a className="button primary open" href={main.url} target="_blank" rel="noopener noreferrer">Read on {main.site || "the web"}</a>
           )}
           {piece.summary && <p className="summary">{piece.summary}</p>}
           {notes.length > 0 && (
             <section>
-              <h3>Why this matters</h3>
+              <h3>{personal ? "My notes" : "Why this matters"}</h3>
               {notes.map((s) => (
                 <blockquote key={s.id} style={{ borderColor: colors.get(piece.topic) }}>
                   {s.note}
-                  <cite>{s.sharedBy}</cite>
+                  {!personal && <cite>{s.sharedBy}</cite>}
                 </blockquote>
               ))}
             </section>
           )}
           <div className="row">
-            {!mine && <button className="button" aria-pressed={voted}
+            <button className="button" onClick={async () => {
+              setError("");
+              try { await onCopy(); } catch (e) { setError((e as Error).message); }
+            }}>
+              {personal ? (elsewhere ? "See on team map" : "Share with team") : elsewhere ? "See on my map" : "Save to my map"}
+            </button>
+            {!mine && !personal && <button className="button" aria-pressed={voted}
               onClick={() => act((by) => ({ type: "useful", pieceId: piece.id, by }))}>
               {voted ? "Marked useful" : "Mark as useful"}
             </button>}
@@ -116,7 +124,7 @@ export function PiecePanel({
               <li key={s.id} className="source">
                 <div>
                   {s.url ? <a href={s.url} target="_blank" rel="noopener noreferrer">{s.title}</a> : <span>{s.title}</span>}
-                  <small>{[s.site, s.sharedBy].filter(Boolean).join(", ")}</small>
+                  <small>{[s.site, personal ? "" : s.sharedBy].filter(Boolean).join(", ")}</small>
                 </div>
                 {i > 0 && (
                   <button className="text" title="Not the same story? Give it its own place on the map"
@@ -161,7 +169,7 @@ export function PiecePanel({
           {removing ? (
             <>
               <button className="text danger" onClick={async () => (await act((by) => ({ type: "removePiece", pieceId: piece.id, by }))) && onClose()}>
-                Remove for everyone
+                {personal ? "Remove from my map" : "Remove for everyone"}
               </button>
               <button className="text" onClick={() => setRemoving(false)}>Keep it</button>
             </>
@@ -174,8 +182,8 @@ export function PiecePanel({
   );
 }
 
-function EditPiece({ piece, topics, name, onSave, onCancel }: {
-  piece: Piece; topics: string[]; name: string; onCancel(): void;
+function EditPiece({ piece, personal, topics, name, onSave, onCancel }: {
+  piece: Piece; personal: boolean; topics: string[]; name: string; onCancel(): void;
   onSave(v: { title: string; topic: string; note?: string }): void;
 }) {
   const own = piece.sources.find((s) => s.sharedBy === name);
@@ -187,7 +195,7 @@ function EditPiece({ piece, topics, name, onSave, onCancel }: {
       <label>Title<textarea rows={2} value={title} onChange={(e) => setTitle(e.target.value)} required maxLength={240} /></label>
       <label>Topic<input list="topics" value={topic} onChange={(e) => setTopic(e.target.value)} required maxLength={40} /></label>
       <datalist id="topics">{topics.map((t) => <option key={t} value={t} />)}</datalist>
-      {own && <label>Why this matters<textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} maxLength={600} /></label>}
+      {own && <label>{personal ? "My note" : "Why this matters"}<textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} maxLength={600} /></label>}
       <div className="row">
         <button className="button primary">Save</button>
         <button type="button" className="button" onClick={onCancel}>Cancel</button>

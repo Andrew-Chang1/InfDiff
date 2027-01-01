@@ -150,9 +150,19 @@ export class MapEngine {
 
   /* ---------- data ---------- */
 
+  /** Forgets the layout, ready for a different map. */
+  reset() {
+    if (this.nodes.some((n) => n.id === this.tracking)) this.tracking = null;
+    this.nodes = [];
+    this.edges = [];
+    this.clusters = [];
+    this.ready = false;
+  }
+
   setData(pieces: Piece[], links: Link[], colors: Map<string, string>) {
     const old = new Map(this.nodes.map((n) => [n.id, n]));
     const first = !this.ready;
+    const want = this.tracking; // fitting the whole map below would forget it
     const degree = new Map<string, number>();
     for (const l of links)
       for (const id of [l.a, l.b]) degree.set(id, (degree.get(id) ?? 0) + (l.strength > 1 ? 1 : 0));
@@ -248,7 +258,7 @@ export class MapEngine {
       this.sim.alpha(0.45);
       if (this.still) this.sim.tick(200).alpha(0);
     }
-    if (this.tracking) this.flyTo(this.tracking);
+    if (want) this.flyTo(want);
     this.dirty = true;
   }
 

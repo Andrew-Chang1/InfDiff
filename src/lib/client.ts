@@ -6,7 +6,8 @@ import type { Extracted } from "./extract";
 import { sampleMap } from "./seed";
 import type { Draft, MapState, Op, Patch } from "./types";
 
-const KEY = { demo: "infdiff.demo" };
+const KEY = { demo: "infdiff.demo", mine: "infdiff.mine" };
+const EMPTY: MapState = { pieces: [], links: [] };
 
 export function readLocal<T>(key: string, fallback: T): T {
   try {
@@ -19,8 +20,9 @@ export function readLocal<T>(key: string, fallback: T): T {
 export function writeLocal(key: string, value: unknown) {
   try {
     localStorage.setItem(key, JSON.stringify(value));
+    return true;
   } catch {
-    /* storage is full or blocked; the session still works */
+    return false; // storage is full or blocked; the session still works
   }
 }
 
@@ -154,6 +156,36 @@ export function useMap() {
   );
 
   return { state, status, mode, claude, stats, problem, run, share, refresh, replaceDemo };
+}
+
+/** A person's own map. It is stored only in this browser; the server just reads the pages it links to. */
+export function usePersonal() {
+  const [state, setState] = useState<MapState>(EMPTY);
+  const load = useCallback(() => setState(readLocal(KEY.mine, EMPTY)), []);
+  useEffect(() => {
+    load();
+    const sync = (e: StorageEvent) => e.key === KEY.mine && load();
+    addEventListener("storage", sync);
+    return () => removeEventListener("storage", sync);
+  }, [load]);
+
+  const replace = useCallback((next: MapState) => {
+    // There is no other copy, so a failed save must be said out loud.
+    if (!writeLocal(KEY.mine, next)) throw new Error("This browser won't save any more. Free up its storage, then try again.");
+    setState(next);
+  }, []);
+  // Reads storage each time so two open tabs don't overwrite each other.
+  const apply = useCallback(
+    async (op: Op) => {
+      const now = readLocal(KEY.mine, EMPTY);
+      const patch = computePatch(now, op);
+      replace(applyPatch(now, patch));
+      return patch;
+    },
+    [replace],
+  );
+  const share = useCallback((draft: Draft) => apply({ type: "add", draft }), [apply]);
+  return { state, run: apply, share, replace };
 }
 
 const VISIT_GAP = 30 * 60_000;

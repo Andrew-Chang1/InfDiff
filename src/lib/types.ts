@@ -51,6 +51,8 @@ export interface Draft {
   text: string;
   note: string;
   by: string;
+  /** Set when copying a piece between maps, so it keeps its topic. */
+  topic?: string;
 }
 
 /** Optional judgement from Claude; when absent, word overlap decides. */

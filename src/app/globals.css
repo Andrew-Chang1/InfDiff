@@ -75,7 +75,10 @@ i { flex: none; width: 10px; height: 10px; border-radius: 50%; }
 .search li[role]:hover, .search li[aria-selected="true"] { background: color-mix(in srgb, var(--ink) 9%, transparent); cursor: pointer; }
 .actions { margin-left: auto; display: flex; align-items: center; gap: 6px; }
 
-.topics { position: absolute; z-index: 2; left: 8px; top: calc(var(--bar) + 60px); max-height: calc(100% - 290px); overflow-y: auto; width: 206px; border-radius: 10px; background: color-mix(in srgb, var(--water) 88%, transparent); }
+.maps { position: absolute; z-index: 2; left: 16px; top: calc(var(--bar) + 56px); }
+.maps .segments { background: var(--surface); border: 1px solid var(--line); }
+.maps .segments button[aria-pressed="true"] { background: var(--ink); color: var(--water); box-shadow: none; }
+.topics { position: absolute; z-index: 2; left: 8px; top: calc(var(--bar) + 108px); max-height: calc(100% - 338px); overflow-y: auto; width: 206px; border-radius: 10px; background: color-mix(in srgb, var(--water) 88%, transparent); }
 .topics > div { display: flex; align-items: center; border-radius: 8px; }
 .topics > div:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); }
 .jump { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 0 0 8px; text-align: left; font-weight: 500; }
@@ -143,7 +146,8 @@ blockquote cite { display: block; font-style: normal; font-size: 13px; color: va
 .dialog section { display: grid; gap: 8px; justify-items: start; padding-top: 16px; border-top: 1px solid var(--line); }
 .clip { cursor: grab; }
 .segments { display: inline-flex; justify-self: start; padding: 3px; border-radius: 9px; background: var(--water); }
-.segments button { padding: 6px 14px; border-radius: 7px; font-weight: 600; }
+.segments button { white-space: nowrap; padding: 6px 14px; border-radius: 7px; font-weight: 600; }
+.segments button b { margin-left: 6px; padding: 0 5px; border-radius: 9px; background: var(--fresh); color: #14232b; font-size: 12px; }
 .segments button[aria-pressed="true"] { background: var(--surface); box-shadow: 0 1px 3px rgb(0 0 0 / 0.16); }
 .scroll { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
@@ -173,6 +177,9 @@ td b { font-size: 17px; }
   .actions .primary { width: 42px; padding: 0; }
   .actions .primary span { display: none; }
   .button.new { padding: 0 10px; }
+  .maps { left: 10px; right: 10px; top: calc(var(--bar) + 50px); }
+  .maps .segments { display: flex; justify-self: stretch; }
+  .maps .segments button { flex: 1; min-height: 38px; }
   .topics { top: auto; left: 0; right: 0; bottom: calc(10px + env(safe-area-inset-bottom)); width: auto; display: flex; gap: 6px; padding: 0 10px; background: none; border-radius: 0; overflow-x: auto; scrollbar-width: none; }
   .topics > div { flex: none; background: var(--surface); border: 1px solid var(--line); }
   .jump { min-height: 42px; padding-left: 12px; }
@@ -185,6 +192,6 @@ td b { font-size: 17px; }
   .has-panel .overview, .has-panel .topics, .has-panel .corner { display: none; }
   .panel { top: auto; left: 0; right: 0; bottom: 0; width: auto; height: 52dvh; border-radius: 16px 16px 0 0; padding-bottom: calc(18px + env(safe-area-inset-bottom)); }
   .panel-top { position: sticky; top: -12px; padding-top: 12px; margin-top: -12px; background: var(--surface); z-index: 1; }
-  .toasts, .has-panel .toasts { left: 50%; bottom: auto; top: calc(var(--bar) + 54px); }
+  .toasts, .has-panel .toasts { left: 50%; bottom: auto; top: calc(var(--bar) + 102px); }
 }
 @media (prefers-reduced-motion: reduce) { .toast { animation: none; } }

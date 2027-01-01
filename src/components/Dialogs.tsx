@@ -4,16 +4,30 @@ import { ApiError, readPage } from "@/lib/client";
 import { EVENTS } from "@/lib/events";
 import { DAILY_SHARE_CAP, leaderboard, POINTS } from "@/lib/leaderboard";
 import type { Draft, MapState, Patch } from "@/lib/types";
+import { readCopy } from "@/lib/personal";
 import { Dialog } from "./bits";
+
+export type Where = "team" | "mine";
 
 export interface Clip { url: string; title: string; note: string }
 
-export function ShareDialog({ clip, name, claude, onShare, onDone, onClose }: {
-  clip: Clip | null; name: string; claude: boolean;
-  onShare(d: Draft): Promise<Patch>; onDone(p: Patch, by: string): void; onClose(): void;
+export function WherePicker({ value, onChange, badge }: { value: Where; onChange(w: Where): void; badge?: number }) {
+  return (
+    <div className="segments" role="group" aria-label="Which map">
+      <button type="button" aria-pressed={value === "team"} onClick={() => onChange("team")}>Team map{badge ? <b aria-label={`${badge} new`}>{badge}</b> : null}</button>
+      <button type="button" aria-pressed={value === "mine"} onClick={() => onChange("mine")}>My map</button>
+    </div>
+  );
+}
+
+export function ShareDialog({ clip, start, name, claude, onShare, onDone, onClose }: {
+  clip: Clip | null; start: Where; name: string; claude: boolean;
+  onShare(d: Draft, to: Where): Promise<Patch>; onDone(p: Patch, by: string, to: Where): void; onClose(): void;
 }) {
   const [url, setUrl] = useState(clip?.url ?? "");
-  const [title, setTitle] = useState("");
+  const [to, setTo] = useState(start);
+  const mine = to === "mine";
+  const [title, setTitle] = useState(clip && !clip.url ? clip.title : "");
   const [note, setNote] = useState(clip?.note ?? "");
   const [by, setBy] = useState(name);
   const [askTitle, setAskTitle] = useState(false);
@@ -50,8 +64,9 @@ export function ShareDialog({ clip, name, claude, onShare, onDone, onClose }: {
           return setError("That page has no title. Type one to share it.");
         }
       }
-      setBusy(claude ? "Finding connections…" : "Placing it on the map…");
-      onDone(await onShare({ url: link || null, ...page, note: note.trim(), by: by.trim() }), by.trim());
+      setBusy(claude && !mine ? "Finding connections…" : "Placing it on the map…");
+      const who = mine ? "You" : by.trim();
+      onDone(await onShare({ url: link || null, ...page, note: note.trim(), by: who }, to), by.trim(), to);
     } catch (e) {
       setBusy("");
       setError(e instanceof TypeError ? "That doesn't look like a web link. Paste the full address." : (e as Error).message);
@@ -59,19 +74,20 @@ export function ShareDialog({ clip, name, claude, onShare, onDone, onClose }: {
   };
 
   return (
-    <Dialog title="Share a piece" onClose={onClose}>
+    <Dialog title={mine ? "Add to my map" : "Share with the team"} onClose={onClose}>
       <form className="form" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+        <WherePicker value={to} onChange={setTo} />
         <label>Link<input autoFocus={!clip} type="text" inputMode="url" autoComplete="off" autoCapitalize="none" spellCheck={false} value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://" /></label>
         {askTitle || !url.trim() ? (
           <label>{askTitle ? "Title" : "Or, with no link, a title"}<input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={240} /></label>
         ) : null}
         <label>
-          Why this matters <span className="optional">optional, but it earns points</span>
-          <textarea autoFocus={!!clip} rows={3} value={note} onChange={(e) => setNote(e.target.value)} maxLength={600} placeholder="What should the team take from it?" />
+          {mine ? "My note" : "Why this matters"} <span className="optional">{mine ? "optional, only you see it" : "optional, but it earns points"}</span>
+          <textarea autoFocus={!!clip} rows={3} value={note} onChange={(e) => setNote(e.target.value)} maxLength={600} placeholder={mine ? "What do you want to remember?" : "What should the team take from it?"} />
         </label>
-        {askName.current && <label>Your name<input value={by} onChange={(e) => setBy(e.target.value)} required maxLength={40} autoComplete="given-name" /></label>}
+        {askName.current && !mine && <label>Your name<input value={by} onChange={(e) => setBy(e.target.value)} required maxLength={40} autoComplete="given-name" /></label>}
         {error && <p className="error" role="alert">{error}</p>}
-        <button className="button primary big" disabled={!!busy}>{busy || "Share"}</button>
+        <button className="button primary big" disabled={!!busy}>{busy || (mine ? "Add to my map" : "Share")}</button>
       </form>
     </Dialog>
   );
@@ -125,9 +141,9 @@ export function Leaderboard({ state, name, onClose }: { state: MapState; name: s
   );
 }
 
-export function Settings({ name, setName, mode, claude, stats, onReplace, onClose }: {
+export function Settings({ name, setName, mode, claude, stats, onReplace, personal, onPersonal, onClose }: {
   name: string; setName(n: string): void; mode: "demo" | "shared"; claude: boolean; stats: Record<string, number>;
-  onReplace(k: "sample" | "empty"): void; onClose(): void;
+  onReplace(k: "sample" | "empty"): void; personal: MapState; onPersonal(m: MapState): void; onClose(): void;
 }) {
   const clip = useRef<HTMLAnchorElement>(null);
   const [draft, setDraft] = useState(name);
@@ -149,7 +165,7 @@ export function Settings({ name, setName, mode, claude, stats, onReplace, onClos
         <a ref={clip} className="button clip" onClick={(e) => e.preventDefault()}>Share to InfDiff</a>
       </section>
       <section>
-        <h3>Where this map lives</h3>
+        <h3>Team map</h3>
         <p>
           {mode === "shared"
             ? "On your team's shared map. Everyone with the password sees the same pieces."
@@ -172,6 +188,7 @@ export function Settings({ name, setName, mode, claude, stats, onReplace, onClos
           </div>
         )}
       </section>
+      <MyMap state={personal} onReplace={onPersonal} />
       <form method="post" action="/api/logout"><button className="button">Log out</button></form>
       {mode === "shared" && (
         <section>
@@ -182,5 +199,61 @@ export function Settings({ name, setName, mode, claude, stats, onReplace, onClos
         </section>
       )}
     </Dialog>
+  );
+}
+
+function MyMap({ state, onReplace }: { state: MapState; onReplace(m: MapState): void }) {
+  const file = useRef<HTMLInputElement>(null);
+  const [incoming, setIncoming] = useState<MapState | null>(null);
+  const [message, setMessage] = useState("");
+  const download = () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(state)], { type: "application/json" }));
+    a.download = `my-infdiff-map-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+  };
+  const use = (m: MapState) => {
+    try {
+      onReplace(m);
+      setMessage(`Loaded ${m.pieces.length} ${m.pieces.length === 1 ? "piece" : "pieces"}.`);
+    } catch (e) {
+      setMessage((e as Error).message);
+    }
+    setIncoming(null);
+  };
+  return (
+    <section>
+      <h3>My map</h3>
+      <p>Saved only in this browser, and your teammates can't see it. Anyone who uses this browser can open it, and clearing its data deletes it. Download a copy to back it up or move it to another device.</p>
+      {incoming ? (
+        <>
+          <p>Replace the {state.pieces.length} on your map with the {incoming.pieces.length} in this file?</p>
+          <div className="row">
+            <button className="button danger" onClick={() => use(incoming)}>Replace my map</button>
+            <button className="button" onClick={() => setIncoming(null)}>Keep my map</button>
+          </div>
+        </>
+      ) : (
+        <div className="row">
+          <button className="button" disabled={!state.pieces.length} onClick={download}>Download a copy</button>
+          <button className="button" onClick={() => file.current?.click()}>Load a copy</button>
+        </div>
+      )}
+      <input ref={file} type="file" accept="application/json,.json" hidden onChange={async (e) => {
+        const f = e.target.files?.[0];
+        e.target.value = "";
+        if (!f) return;
+        setMessage("");
+        try {
+          const m = readCopy(await f.text());
+          if (state.pieces.length) setIncoming(m);
+          else use(m);
+        } catch (err) {
+          setMessage((err as Error).message);
+        }
+      }} />
+      {message && <p className="meta" role="status">{message}</p>}
+    </section>
   );
 }

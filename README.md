@@ -13,6 +13,15 @@ There is no login in development. With no settings it opens in **demo mode**: a 
 
 `npm test` runs the unit tests and `npm run build` makes a production build.
 
+## Team map and my map
+
+The switch at the top left moves between two maps that work the same way.
+
+- **Team map**: what everyone shares, with the leaderboard, votes and followed topics.
+- **My map**: private to one person. It is stored only in that browser, so it doesn't follow people between devices. When someone adds a link, the server opens it to read its title and text, but keeps nothing. Settings has buttons to download a copy and load it elsewhere.
+
+**Save to my map** copies a team piece across. **Share with team** opens the share form first, and leaves private notes behind.
+
 ## The login wall
 
 A deployed site shows nothing until someone enters the password. Set it in Vercel under **Settings, Environment Variables** as `SECRET_KEY`, then redeploy. Until it is set, the site stays locked. A login lasts 30 days on each device, and changing the password signs everyone out. Never put the password in this repository.
@@ -34,6 +43,7 @@ On Vercel, in the project:
 | Claude analysis | `src/lib/analyze.ts` |
 | Reading a shared page safely | `src/lib/extract.ts` |
 | Login wall | `src/proxy.ts`, `src/lib/session.ts` |
+| Personal map | `usePersonal` in `src/lib/client.ts`, `src/lib/personal.ts` |
 | Shared storage | `src/lib/store.ts` |
 | Leaderboard scoring | `src/lib/leaderboard.ts` |
 | Map layout, movement and drawing | `src/components/engine.ts` |

@@ -63,7 +63,7 @@ function autoAnalysis(state: MapState, draft: Draft): Analysis {
   const topTerm = readable(Object.keys(terms), body)[0] ?? "general";
   return {
     title: draft.title,
-    summary: brief(draft.text || draft.note),
+    summary: brief(draft.text),
     topic:
       best && best.score >= THRESHOLDS.topic ? best.piece.topic : topTerm[0].toUpperCase() + topTerm.slice(1),
     duplicateOf: (sameUrl || near?.piece)?.id ?? null,
@@ -79,6 +79,7 @@ function add(state: MapState, draftIn: Draft, given?: Analysis | null): Patch {
     text: clip(draftIn.text, 8000),
     note: clip(draftIn.note, 600),
     by: clip(draftIn.by, 40),
+    topic: clip(draftIn.topic, 40),
   };
   if (!draft.title) throw new OpError("A piece needs a title.");
   if (!draft.by) throw new OpError("Add your name first.");
@@ -119,7 +120,7 @@ function add(state: MapState, draftIn: Draft, given?: Analysis | null): Patch {
     id: newId(),
     title: clip(an.title, 240) || draft.title,
     summary: clip(an.summary, 600),
-    topic: clip(an.topic, 40) || "General",
+    topic: draft.topic || clip(an.topic, 40) || "General",
     terms: termVector(draft.title, `${draft.text} ${draft.note}`),
     createdAt: at,
     sources: [source],
