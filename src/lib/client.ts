@@ -1,12 +1,13 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { applyPatch, computePatch } from "./core";
+import { applyPatch, computePatch, newId } from "./core";
 import type { EventName } from "./events";
 import type { Extracted } from "./extract";
 import { sampleMap } from "./seed";
-import type { Draft, MapState, Op, Patch } from "./types";
+import { isBuiltIn, MAX_SPACES, MINE, spaceName, TEAM } from "./spaces";
+import type { Draft, MapState, Op, Patch, Space } from "./types";
 
-const KEY = { demo: "infdiff.demo", mine: "infdiff.mine" };
+const FULL = "This browser won't save any more. Free up its storage, then try again.";
 const EMPTY: MapState = { pieces: [], links: [] };
 
 export function readLocal<T>(key: string, fallback: T): T {
@@ -59,60 +60,112 @@ export const readPage = (url: string) => api<Extracted>("/api/extract", { url })
 export const track = (name: EventName) => void api("/api/event", { name }).catch(() => {});
 
 type Status = "loading" | "ready" | "error";
+type Loaded = { mode: "demo" | "shared"; claude: boolean; stats?: Record<string, number>; space?: string; spaces?: Space[] } & Partial<MapState>;
 
-/** The map, wherever it lives: this browser in demo mode, or the team's database. */
-export function useMap() {
-  const [state, setState] = useState<MapState>({ pieces: [], links: [] });
+const LISTS = { private: "infdiff.private", demo: "infdiff.demo-spaces" };
+const keyOf = (id: string) => (id === TEAM.id ? "infdiff.demo" : id === MINE.id ? "infdiff.mine" : `infdiff.space.${id}`);
+
+/**
+ * Every space this person can open. Private spaces live only in this browser.
+ * Team spaces live in the team's database, or in this browser while there isn't one (demo mode).
+ */
+export function useSpaces(active: string) {
+  const [maps, setMaps] = useState<Record<string, MapState>>({});
+  const [team, setTeam] = useState<Space[]>([TEAM]);
+  const [own, setOwn] = useState<Space[]>([MINE]);
   const [status, setStatus] = useState<Status>("loading");
   const [mode, setMode] = useState<"demo" | "shared">("demo");
   const [claude, setClaude] = useState(false);
   const [stats, setStats] = useState<Record<string, number>>({});
   const [problem, setProblem] = useState("");
-  const ref = useRef(state);
-  const modeRef = useRef(mode);
-  const writes = useRef(0);
+  const now = useRef({ maps, team, own, mode, active, ready: false, writes: 0 });
+  now.current.active = active;
 
-  const set = useCallback((next: MapState) => {
-    ref.current = next;
-    setState(next);
+  const put = useCallback((id: string, next: MapState) => {
+    const all = { ...now.current.maps, [id]: next };
+    now.current.maps = all;
+    setMaps(all);
   }, []);
+  const putTeam = useCallback((list: Space[]) => {
+    if (JSON.stringify(list) === JSON.stringify(now.current.team)) return;
+    now.current.team = list;
+    setTeam(list);
+  }, []);
+  const putOwn = useCallback((list: Space[]) => {
+    now.current.own = list;
+    setOwn(list);
+  }, []);
+  const isLocal = (id: string) => now.current.mode === "demo" || now.current.own.some((s) => s.id === id);
 
-  const refresh = useCallback(async () => {
-    const before = writes.current;
-    try {
-      const r = await api<{ mode: "demo" | "shared"; claude: boolean; stats?: Record<string, number> } & MapState>("/api/map");
-      modeRef.current = r.mode;
-      setMode(r.mode);
-      setClaude(r.claude);
-      if (r.mode === "shared") {
-        setStats(r.stats ?? {});
-        // Skip a reading that started before our own change landed.
-        if (before === writes.current) {
-          const next = { pieces: r.pieces, links: r.links };
-          if (JSON.stringify(next) !== JSON.stringify(ref.current)) set(next);
-        }
-      } else if (!ref.current.pieces.length) {
-        set(readLocal<MapState | null>(KEY.demo, null) ?? sampleMap());
-      }
-      setProblem("");
-      setStatus("ready");
-    } catch (e) {
-      const err = e as ApiError;
-      if (err.status === 401) return;
-      setProblem(err.message);
-      setStatus((s) => (s === "ready" ? s : "error"));
+  /** Reads what this browser holds: private spaces, and team ones in demo mode. */
+  const readBrowser = useCallback(() => {
+    putOwn([MINE, ...readLocal<Space[]>(LISTS.private, [])]);
+    const ids = now.current.own.map((s) => s.id);
+    if (now.current.ready && now.current.mode === "demo") {
+      putTeam([TEAM, ...readLocal<Space[]>(LISTS.demo, [])]);
+      ids.push(...now.current.team.map((s) => s.id));
     }
-  }, [set]);
+    for (const id of ids)
+      put(id, readLocal<MapState | null>(keyOf(id), null) ?? (id === TEAM.id ? now.current.maps[id] ?? sampleMap() : EMPTY));
+  }, [put, putOwn, putTeam]);
+
+  const fetchSpace = useCallback(
+    async (id: string) => {
+      const before = now.current.writes;
+      try {
+        const r = await api<Loaded>(`/api/map?space=${encodeURIComponent(id)}`);
+        now.current.mode = r.mode;
+        setMode(r.mode);
+        setClaude(r.claude);
+        if (r.mode === "shared") {
+          setStats(r.stats ?? {});
+          // Skip a reading that started before our own change landed.
+          if (before === now.current.writes) {
+            putTeam(r.spaces!);
+            const next = { pieces: r.pieces!, links: r.links! };
+            if (JSON.stringify(next) !== JSON.stringify(now.current.maps[r.space!])) put(r.space!, next);
+          }
+        }
+        if (!now.current.ready) {
+          now.current.ready = true;
+          readBrowser();
+        }
+        setProblem("");
+        setStatus("ready");
+      } catch (e) {
+        const err = e as ApiError;
+        if (err.status === 401) return;
+        setProblem(err.message);
+        setStatus((s) => (s === "ready" ? s : "error"));
+      }
+    },
+    [put, putTeam, readBrowser],
+  );
+
+  /** The team space on screen, or the team map while a private one is open. */
+  const onScreen = () => (now.current.own.some((s) => s.id === now.current.active) ? TEAM.id : now.current.active);
+  const refresh = useCallback(() => fetchSpace(onScreen()), [fetchSpace]);
+  const fetchRest = useCallback(async () => {
+    if (now.current.mode !== "shared") return;
+    const shown = onScreen();
+    await Promise.all(now.current.team.filter((s) => s.id !== shown).map((s) => fetchSpace(s.id)));
+  }, [fetchSpace]);
 
   useEffect(() => {
-    void refresh();
+    readBrowser();
+    void refresh().then(fetchRest);
+    let beat = 0;
+    const live = () => now.current.mode === "shared" && document.visibilityState === "visible";
     const poll = setInterval(() => {
-      if (modeRef.current === "shared" && document.visibilityState === "visible") void refresh();
+      if (!live()) return;
+      void refresh();
+      // Other spaces only need their "new" counts, so they are read less often.
+      if (++beat % 10 === 0) void fetchRest();
     }, 6000);
-    const wake = () => document.visibilityState === "visible" && modeRef.current === "shared" && void refresh();
-    // Demo mode: keep two tabs (or the clipper window) in step.
+    const wake = () => live() && void refresh().then(fetchRest);
+    // Keeps two tabs, or the clipper window, in step.
     const sync = (e: StorageEvent) => {
-      if (e.key === KEY.demo && e.newValue && modeRef.current === "demo") set(JSON.parse(e.newValue));
+      if (e.key && [...Object.values(LISTS), ...Object.keys(now.current.maps).map(keyOf)].includes(e.key)) readBrowser();
     };
     document.addEventListener("visibilitychange", wake);
     addEventListener("storage", sync);
@@ -121,71 +174,91 @@ export function useMap() {
       document.removeEventListener("visibilitychange", wake);
       removeEventListener("storage", sync);
     };
-  }, [refresh, set]);
+  }, [refresh, fetchRest, readBrowser]);
 
-  const commit = useCallback(
-    (patch: Patch) => {
-      writes.current++;
-      const next = applyPatch(ref.current, patch);
-      set(next);
-      if (modeRef.current === "demo") writeLocal(KEY.demo, next);
-      return patch;
-    },
-    [set],
-  );
-
-  const run = useCallback(
-    async (op: Exclude<Op, { type: "add" }>) =>
-      commit(modeRef.current === "demo" ? computePatch(ref.current, op) : await api<Patch>("/api/op", op)),
-    [commit],
-  );
-  const share = useCallback(
-    async (draft: Draft) =>
-      commit(
-        modeRef.current === "demo" ? computePatch(ref.current, { type: "add", draft }) : await api<Patch>("/api/share", draft),
-      ),
-    [commit],
-  );
-  const replaceDemo = useCallback(
-    (kind: "sample" | "empty") => {
-      const next = kind === "sample" ? sampleMap() : { pieces: [], links: [] };
-      set(next);
-      writeLocal(KEY.demo, next);
-    },
-    [set],
-  );
-
-  return { state, status, mode, claude, stats, problem, run, share, refresh, replaceDemo };
-}
-
-/** A person's own map. It is stored only in this browser; the server just reads the pages it links to. */
-export function usePersonal() {
-  const [state, setState] = useState<MapState>(EMPTY);
-  const load = useCallback(() => setState(readLocal(KEY.mine, EMPTY)), []);
+  // Opening a team space shows what we have, then catches up.
   useEffect(() => {
-    load();
-    const sync = (e: StorageEvent) => e.key === KEY.mine && load();
-    addEventListener("storage", sync);
-    return () => removeEventListener("storage", sync);
-  }, [load]);
+    if (now.current.ready && now.current.mode === "shared") void refresh();
+  }, [active, refresh]);
 
-  const replace = useCallback((next: MapState) => {
-    // There is no other copy, so a failed save must be said out loud.
-    if (!writeLocal(KEY.mine, next)) throw new Error("This browser won't save any more. Free up its storage, then try again.");
-    setState(next);
-  }, []);
-  // Reads storage each time so two open tabs don't overwrite each other.
+  const save = useCallback(
+    (id: string, next: MapState) => {
+      // There is no other copy, so a failed save must be said out loud.
+      if (!writeLocal(keyOf(id), next)) throw new Error(FULL);
+      put(id, next);
+    },
+    [put],
+  );
   const apply = useCallback(
-    async (op: Op) => {
-      const now = readLocal(KEY.mine, EMPTY);
-      const patch = computePatch(now, op);
-      replace(applyPatch(now, patch));
+    async (id: string, op: Op) => {
+      if (isLocal(id)) {
+        // Reads storage each time so two open tabs don't overwrite each other.
+        const was = readLocal<MapState | null>(keyOf(id), null) ?? now.current.maps[id] ?? EMPTY;
+        const patch = computePatch(was, op);
+        save(id, applyPatch(was, patch));
+        return patch;
+      }
+      const at = `?space=${encodeURIComponent(id)}`;
+      const patch = op.type === "add" ? await api<Patch>(`/api/share${at}`, op.draft) : await api<Patch>(`/api/op${at}`, op);
+      now.current.writes++;
+      put(id, applyPatch(now.current.maps[id] ?? EMPTY, patch));
       return patch;
     },
-    [replace],
+    [put, save],
   );
-  const share = useCallback((draft: Draft) => apply({ type: "add", draft }), [apply]);
-  return { state, run: apply, share, replace };
+  const share = useCallback((id: string, draft: Draft) => apply(id, { type: "add", draft }), [apply]);
+
+  /* ----- adding, renaming and deleting spaces ----- */
+
+  const saveList = (kind: Space["kind"], list: Space[]) => {
+    const extra = list.filter((s) => !isBuiltIn(s.id));
+    if (!writeLocal(kind === "private" ? LISTS.private : LISTS.demo, extra)) throw new Error(FULL);
+    (kind === "private" ? putOwn : putTeam)(list);
+  };
+  const everyone = () => [...now.current.team, ...now.current.own];
+
+  const addSpace = async (name: string, kind: Space["kind"], by: string): Promise<Space> => {
+    const clean = spaceName(name, everyone());
+    let space: Space;
+    if (kind === "private" || now.current.mode === "demo") {
+      const list = kind === "private" ? now.current.own : now.current.team;
+      if (list.length >= MAX_SPACES) throw new Error(`You can have up to ${MAX_SPACES} of these. Delete one to make room.`);
+      space = { id: newId(), name: clean, kind, at: Date.now(), ...(kind === "team" && by ? { by } : {}) };
+      saveList(kind, [...list, space]);
+    } else {
+      space = await api<Space>("/api/spaces", { type: "add", name: clean, by });
+      now.current.writes++;
+      putTeam([...now.current.team, space]);
+    }
+    put(space.id, EMPTY);
+    return space;
+  };
+  const renameSpace = async (space: Space, name: string) => {
+    const clean = spaceName(name, everyone().filter((s) => s.id !== space.id));
+    const swap = (list: Space[]) => list.map((s) => (s.id === space.id ? { ...s, name: clean } : s));
+    if (isLocal(space.id)) return saveList(space.kind, swap(space.kind === "private" ? now.current.own : now.current.team));
+    await api("/api/spaces", { type: "rename", id: space.id, name: clean });
+    now.current.writes++;
+    putTeam(swap(now.current.team));
+  };
+  const removeSpace = async (space: Space) => {
+    const without = (list: Space[]) => list.filter((s) => s.id !== space.id);
+    if (isLocal(space.id)) {
+      saveList(space.kind, without(space.kind === "private" ? now.current.own : now.current.team));
+      localStorage.removeItem(keyOf(space.id));
+    } else {
+      await api("/api/spaces", { type: "remove", id: space.id });
+      now.current.writes++;
+      putTeam(without(now.current.team));
+    }
+    const { [space.id]: _gone, ...rest } = now.current.maps;
+    now.current.maps = rest;
+    setMaps(rest);
+  };
+
+  const replaceDemo = (kind: "sample" | "empty") => save(TEAM.id, kind === "sample" ? sampleMap() : EMPTY);
+
+  return { spaces: [...team, ...own], maps, status, mode, claude, stats, problem, apply, share, refresh, replace: save, replaceDemo, addSpace, renameSpace, removeSpace };
 }
 
 const VISIT_GAP = 30 * 60_000;

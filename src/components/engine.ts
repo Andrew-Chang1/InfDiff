@@ -37,7 +37,13 @@ export interface View {
   selected: string | null;
   selectedLink: string | null;
   fresh: Set<string>;
+  /** Pieces to pick out, such as one teammate's. */
+  focus: Set<string> | null;
+  /** Which lines are always drawn. The rest appear when their piece is selected. */
+  lines: Lines;
 }
+export interface Lines { strong: boolean; medium: boolean; weak: boolean; opposing: boolean }
+export const DEFAULT_LINES: Lines = { strong: true, medium: true, weak: false, opposing: true };
 export interface Callbacks {
   onTap(hit: Hit): void;
   onHover(hit: Hit, x: number, y: number): void;
@@ -46,9 +52,9 @@ export interface Callbacks {
 const MIN_K = 0.05;
 const MAX_K = 2.6;
 /** Between these zoom levels, pieces dissolve into topic clusters. */
-const CLUSTER_BELOW = 0.4;
-const PIECES_ABOVE = 0.54;
-const FONT = '"Schibsted Grotesk Variable", system-ui, sans-serif';
+const CLUSTER_BELOW = 0.34;
+const PIECES_ABOVE = 0.46;
+const FONT = '"Geist Variable", system-ui, sans-serif';
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const smooth = (a: number, b: number, v: number) => {
@@ -63,7 +69,7 @@ export class MapEngine {
   nodes: Node[] = [];
   edges: Edge[] = [];
   clusters: Cluster[] = [];
-  view: View = { selected: null, selectedLink: null, fresh: new Set() };
+  view: View = { selected: null, selectedLink: null, fresh: new Set(), focus: null, lines: DEFAULT_LINES };
   inset = { left: 0, right: 0, top: 0, bottom: 0 };
 
   private cam: Cam = { x: 0, y: 0, k: 1 };
@@ -106,9 +112,9 @@ export class MapEngine {
     canvas.addEventListener("keydown", this.key, on);
     mini?.addEventListener("pointerdown", this.miniJump, on);
     mini?.addEventListener("pointermove", (e) => e.buttons && this.miniJump(e), on);
-    matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => this.readTheme(), on);
     const ro = new ResizeObserver(() => this.resize());
     ro.observe(canvas);
+    if (mini) ro.observe(mini);
     this.stop.signal.addEventListener("abort", () => ro.disconnect());
     this.readTheme();
     this.resize();
@@ -293,7 +299,9 @@ export class MapEngine {
     const i = this.inset;
     const w = Math.max(80, this.w - i.left - i.right);
     const h = Math.max(80, this.h - i.top - i.bottom);
-    const k = clamp(Math.min(w / (b.x1 - b.x0 + pad * 2), h / (b.y1 - b.y0 + pad * 2)), minK, maxK);
+    let k = clamp(Math.min(w / (b.x1 - b.x0 + pad * 2), h / (b.y1 - b.y0 + pad * 2)), minK, maxK);
+    // Come to rest on pieces or on topics, never halfway between.
+    if (k > CLUSTER_BELOW && k < PIECES_ABOVE) k = k > (CLUSTER_BELOW + PIECES_ABOVE) / 2 ? PIECES_ABOVE : CLUSTER_BELOW;
     this.vel = { x: 0, y: 0 };
     this.follow = 6;
     this.goal = {
@@ -332,7 +340,7 @@ export class MapEngine {
     // Zooming out stops once every topic bubble is comfortably in view.
     const b = this.bounds();
     const whole = Math.min(this.w / (b.x1 - b.x0 + 230), this.h / (b.y1 - b.y0 + 230));
-    const k = clamp(this.goal.k * f, Math.max(MIN_K, Math.min(0.34, whole * 0.75)), MAX_K);
+    const k = clamp(this.goal.k * f, Math.max(MIN_K, Math.min(0.28, whole * 0.75)), MAX_K);
     const g = k / this.goal.k;
     this.goal = { k, x: x - (x - this.goal.x) * g, y: y - (y - this.goal.y) * g };
     this.follow = 13;
@@ -502,8 +510,9 @@ export class MapEngine {
   }
 
   private edgeShown(e: Edge) {
-    if (e.link.strength > 1) return true;
-    const s = this.view.selected;
+    const { lines, selected: s } = this.view;
+    const { kind, strength } = e.link;
+    if (kind === "Opposing view" ? lines.opposing : strength === 3 ? lines.strong : strength === 2 ? lines.medium : lines.weak) return true;
     return e.link.id === this.view.selectedLink || (!!s && (e.link.a === s || e.link.b === s));
   }
 
@@ -611,21 +620,25 @@ export class MapEngine {
     }
     const chosen = this.edges.find((e) => e.link.id === selectedLink);
     if (chosen) near.add(chosen.link.a).add(chosen.link.b);
+    const focus = near.size ? null : this.view.focus;
+    for (const id of focus ?? []) near.add(id);
 
-    // Topic areas: ink spreading through water.
+    // Dot spacing follows the zoom, halving or doubling to stay readable.
+    let step = 14 * k;
+    while (step < 9) step *= 2;
+    while (step >= 18) step /= 2;
     for (const c of this.clusters) {
       const cx = c.x * k + ox, cy = c.y * k + oy;
       const r = c.r * 1.15 * k + 24;
       if (cx + r < 0 || cy + r < 0 || cx - r > this.w || cy - r > this.h) continue;
-      const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
-      g.addColorStop(0, c.color);
-      g.addColorStop(0.55, c.color);
-      g.addColorStop(1, `${c.color}00`);
-      ctx.globalAlpha = 0.1;
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.arc(cx, cy, r, 0, 7);
-      ctx.fill();
+      // A halftone: dots pinned to the map that shrink as the topic thins out.
+      ctx.fillStyle = c.color;
+      ctx.globalAlpha = 0.45;
+      for (let gx = Math.ceil(Math.max(0, cx - r) / step - ox / step) * step + ox; gx < Math.min(this.w, cx + r); gx += step)
+        for (let gy = Math.ceil(Math.max(0, cy - r) / step - oy / step) * step + oy; gy < Math.min(this.h, cy + r); gy += step) {
+          const size = 3.2 * (1 - Math.hypot(gx - cx, gy - cy) / r);
+          if (size > 0.5) ctx.fillRect(gx - size / 2, gy - size / 2, size, size);
+        }
     }
 
     ctx.lineCap = "round";
@@ -633,7 +646,7 @@ export class MapEngine {
       for (const e of this.edges) {
         if (!this.edgeShown(e)) continue;
         const { link: l, source: a, target: b } = e;
-        const lit = l.id === selectedLink || l.id === hoverLink || (!!selected && (l.a === selected || l.b === selected));
+        const lit = l.id === selectedLink || l.id === hoverLink || (!!selected && (l.a === selected || l.b === selected)) || (!!focus && focus.has(l.a) && focus.has(l.b));
         const dim = near.size > 0 && !lit;
         ctx.globalAlpha = detail * (dim ? 0.13 : lit ? 1 : l.strength === 3 ? 0.62 : 0.5);
         ctx.strokeStyle = l.kind === "Opposing view" ? theme.oppose : lit ? theme.ink : theme.mid;
@@ -751,7 +764,7 @@ export class MapEngine {
     ctx.textBaseline = "top";
     ctx.lineJoin = "round";
     for (const n of [...this.nodes].sort((a, b) => rank(b) - rank(a))) {
-      const x = n.x * k + ox;
+      let x = n.x * k + ox;
       const rim = n.r * Math.max(k, 0.8) + 7;
       let y = n.y * k + oy + rim;
       if (x < -60 || y < -40 || x > this.w + 60 || y > this.h + 10) continue;
@@ -759,6 +772,7 @@ export class MapEngine {
       ctx.font = `${strong ? 650 : 500} 12.5px ${FONT}`;
       const lines = this.wrap(n.piece.title, 138, strong ? 4 : 2);
       const w = Math.max(...lines.map((l) => ctx.measureText(l).width));
+      if (x > 0 && x < this.w) x = clamp(x, w / 2 + 6, Math.max(w / 2 + 6, this.w - w / 2 - 6)); // keep names on screen
       const boxAt = (top: number): [number, number, number, number] => [x - w / 2 - 3, top - 1, x + w / 2 + 3, top + lines.length * 15 + 1];
       const clashes = (b: number[]) => taken.some((t) => b[0] < t[2] && b[2] > t[0] && b[1] < t[3] && b[3] > t[1]);
       let box = boxAt(y);

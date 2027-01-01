@@ -2,7 +2,7 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { ago } from "@/lib/client";
 import { linkId } from "@/lib/core";
-import { LINK_KINDS, type Link, type LinkKind, type MapState, type Op, type Piece, type Strength } from "@/lib/types";
+import { LINK_KINDS, type Link, type LinkKind, type MapState, type Op, type Piece, type Space, type Strength } from "@/lib/types";
 import { Icon, LinkMark, STRENGTH_NAME } from "./bits";
 
 export type Run = (op: Exclude<Op, { type: "add" }>) => Promise<unknown>;
@@ -41,10 +41,11 @@ export function matchPieces(pieces: Piece[], q: string): Piece[] {
 }
 
 export function PiecePanel({
-  piece, state, colors, run, me, name, personal, onClose, onOpen, onOpenLink, elsewhere, onCopy,
-}: Common & { piece: Piece; onOpen(id: string): void; onOpenLink(id: string): void; elsewhere: boolean; onCopy(): Promise<void> | void }) {
+  piece, state, colors, run, me, name, personal, onClose, onOpen, onOpenLink, others, onCopy,
+}: Common & { piece: Piece; onOpen(id: string): void; onOpenLink(id: string): void; others: { space: Space; has: boolean }[]; onCopy(to: Space): Promise<void> | void }) {
   const [editing, setEditing] = useState(false);
   const [connecting, setConnecting] = useState(false);
+  const [copying, setCopying] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [error, setError] = useState("");
   const byId = useMemo(() => new Map(state.pieces.map((p) => [p.id, p])), [state.pieces]);
@@ -100,18 +101,28 @@ export function PiecePanel({
             </section>
           )}
           <div className="row">
-            <button className="button" onClick={async () => {
-              setError("");
-              try { await onCopy(); } catch (e) { setError((e as Error).message); }
-            }}>
-              {personal ? (elsewhere ? "See on team map" : "Share with team") : elsewhere ? "See on my map" : "Save to my map"}
-            </button>
+            <button className="button" aria-expanded={copying} onClick={() => setCopying(!copying)}>Copy to a space</button>
             {!mine && !personal && <button className="button" aria-pressed={voted}
               onClick={() => act((by) => ({ type: "useful", pieceId: piece.id, by }))}>
               {voted ? "Marked useful" : "Mark as useful"}
             </button>}
             {piece.useful.length > 0 && <span className="meta">Useful to {piece.useful.map((u) => u.by).join(", ")}</span>}
           </div>
+          {copying && (
+            <ul className="list pick">
+              {others.map(({ space, has }) => (
+                <li key={space.id}>
+                  <button onClick={async () => {
+                    setError("");
+                    try { await onCopy(space); setCopying(false); } catch (e) { setError((e as Error).message); }
+                  }}>
+                    {space.name}
+                    <small>{has ? "Already there, open it" : space.kind === "private" ? "Only you" : "Review, then share"}</small>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
           {error && <p className="error" role="alert">{error}</p>}
         </>
       )}
@@ -169,7 +180,7 @@ export function PiecePanel({
           {removing ? (
             <>
               <button className="text danger" onClick={async () => (await act((by) => ({ type: "removePiece", pieceId: piece.id, by }))) && onClose()}>
-                {personal ? "Remove from my map" : "Remove for everyone"}
+                {personal ? "Remove from this space" : "Remove for everyone"}
               </button>
               <button className="text" onClick={() => setRemoving(false)}>Keep it</button>
             </>

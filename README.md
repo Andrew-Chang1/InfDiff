@@ -13,14 +13,22 @@ There is no login in development. With no settings it opens in **demo mode**: a 
 
 `npm test` runs the unit tests and `npm run build` makes a production build.
 
-## Team map and my map
+## Spaces
 
-The switch at the top left moves between two maps that work the same way.
+A space is one mind map. The pills at the bottom switch between them, and the **+** adds another.
 
-- **Team map**: what everyone shares, with the leaderboard, votes and followed topics.
-- **My map**: private to one person. It is stored only in that browser, so it doesn't follow people between devices. When someone adds a link, the server opens it to read its title and text, but keeps nothing. Settings has buttons to download a copy and load it elsewhere.
+- **Team spaces** are shared. Everyone with the password can see them, add to them and delete the ones people made. **Team map** is always there.
+- **Private spaces** have a lock. They are stored only in that browser, so they don't follow people between devices. When someone adds a link, the server opens it to read its title and text, but keeps nothing. **My map** is always there. **This space** in the control panel has links to download a copy and load it elsewhere.
 
-**Save to my map** copies a team piece across. **Share with team** opens the share form first, and leaves private notes behind.
+**Copy to a space**, on any piece, moves knowledge between them. Copying to a team space opens the share form first, and leaves private notes behind.
+
+## The screen
+
+- **Left**: search, sharing, topics, which connections are drawn, the overview map, and settings for the space.
+- **Right**: the space's members, then its most recent additions. Pick a member to see only what they added. Opening a piece shows its details here.
+- Below 1100 pixels wide, both sides become drawers opened from the top bar.
+
+There are no accounts, so members are the people who have shared or voted in a space.
 
 ## The login wall
 
@@ -43,7 +51,8 @@ On Vercel, in the project:
 | Claude analysis | `src/lib/analyze.ts` |
 | Reading a shared page safely | `src/lib/extract.ts` |
 | Login wall | `src/proxy.ts`, `src/lib/session.ts` |
-| Personal map | `usePersonal` in `src/lib/client.ts`, `src/lib/personal.ts` |
+| Spaces and members | `src/lib/spaces.ts`, `useSpaces` in `src/lib/client.ts` |
+| Backup files for private spaces | `src/lib/copies.ts` |
 | Shared storage | `src/lib/store.ts` |
 | Leaderboard scoring | `src/lib/leaderboard.ts` |
 | Map layout, movement and drawing | `src/components/engine.ts` |
@@ -55,4 +64,4 @@ The same rules run in the browser (demo) and on the server (shared).
 - One shared password opens the map, and people type their own names. There are no accounts, so names and votes rest on trust.
 - Followed topics alert you only while InfDiff is open in a tab.
 - Sharing is by link, by title, or with the bookmark button in Settings. There is no Slack bot yet.
-- The map refreshes every six seconds.
+- The space on screen refreshes every six seconds, and the others every minute.

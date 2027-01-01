@@ -1,66 +1,73 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { track, useLocal, useMap, useMedia, usePersonal, useVisit } from "@/lib/client";
-import { findSame } from "@/lib/personal";
-import type { Draft, Patch, Piece } from "@/lib/types";
-import { Icon, LinkMark } from "./bits";
-import { Leaderboard, NameDialog, Settings, ShareDialog, WherePicker, type Clip, type Where } from "./Dialogs";
-import { MapEngine, type Hit } from "./engine";
-import { LinkPanel, matchPieces, PiecePanel, type Run } from "./Panels";
+import { track, useLocal, useMedia, useSpaces, useVisit } from "@/lib/client";
+import { findSame } from "@/lib/copies";
+import { members, TEAM } from "@/lib/spaces";
+import type { Draft, Patch, Piece, Space } from "@/lib/types";
+import { Icon } from "./bits";
+import { Leaderboard, NameDialog, Settings, ShareDialog, type Clip } from "./Dialogs";
+import { DEFAULT_LINES, MapEngine, type Hit } from "./engine";
+import { LinkPanel, PiecePanel, type Run } from "./Panels";
+import { Dock, LineSwitches, Members, Overview, Recent, Search, SpaceArea, SpaceDialog, Topics } from "./Side";
 
-const INKS = {
-  light: ["#1f5fa8", "#7c4a21", "#2c6e49", "#7a3e9d", "#7d5600", "#a8287a", "#0b6771", "#4b5563"],
-  dark: ["#7fb2ee", "#d9a47c", "#7cc79a", "#c69be6", "#d8b04f", "#ee8cc8", "#63c4ce", "#a9b4c0"],
-};
+const INKS = ["#7fb2ee", "#d9a47c", "#7cc79a", "#c69be6", "#d8b04f", "#ee8cc8", "#63c4ce", "#a9b4c0"];
+const NOTHING = { pieces: [], links: [] };
 
 type Open = { type: "piece" | "link"; id: string } | null;
-interface Toast { text: string; pieceId?: string; key: number }
+interface Toast { text: string; pieceId?: string; space?: string; key: number }
 
 export default function App() {
-  const map = useMap();
-  const mine = usePersonal();
-  const [where, setWhere] = useLocal<Where>("infdiff.where", "team");
-  const personal = where === "mine";
-  const { status, mode } = map;
-  const team = map.state;
-  const state = personal ? mine.state : team;
+  const [asked, setSpace] = useLocal("infdiff.where", TEAM.id);
+  const all = useSpaces(asked);
+  const { status, mode, spaces, maps } = all;
+  // Falls back to the team map if this space was deleted, or isn't known yet.
+  const space = spaces.find((s) => s.id === asked) ?? TEAM;
+  const personal = space.kind === "private";
+  const state = maps[space.id] ?? NOTHING;
   const teamReady = status === "ready";
-  const ready = personal || teamReady;
+  const ready = !!maps[space.id] && (personal || teamReady);
   const visit = useVisit(teamReady, mode === "demo");
   const [name, setName] = useLocal("infdiff.name", "");
   const [follows, setFollows] = useLocal<string[]>("infdiff.follows", []);
   const [open, setOpen] = useState<Open>(null);
-  const [dialog, setDialog] = useState<"share" | "board" | "settings" | null>(null);
+  const [dialog, setDialog] = useState<"share" | "board" | "settings" | "space" | null>(null);
   const [clip, setClip] = useState<Clip | null>(null);
-  const [shareTo, setShareTo] = useState<Where | null>(null);
+  const [shareTo, setShareTo] = useState<string | null>(null);
   const [askName, setAskName] = useState<((n: string | null) => void) | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
   const [tip, setTip] = useState<{ x: number; y: number; id: string } | null>(null);
-  const [query, setQuery] = useState("");
-  const [cursor, setCursor] = useState(0);
-  const [searching, setSearching] = useState(false);
+  const [person, setPerson] = useState<string | null>(null);
+  const [lines, setLines] = useLocal("infdiff.lines", DEFAULT_LINES);
+  const [drawer, setDrawer] = useState<"controls" | "activity" | null>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const mini = useRef<HTMLCanvasElement>(null);
   const searchBox = useRef<HTMLInputElement>(null);
   const engine = useRef<MapEngine | null>(null);
   const [engineReady, setEngineReady] = useState(false);
-  const dark = useMedia("(prefers-color-scheme: dark)");
-  const phone = useMedia("(max-width: 760px)");
+  const compact = useMedia("(max-width: 1100px)");
 
   const colors = useMemo(() => {
-    const inks = dark ? INKS.dark : INKS.light;
     const topics = [...new Set(state.pieces.map((p) => p.topic))];
-    return new Map(topics.map((t, i) => [t, inks[i % inks.length]]));
-  }, [state.pieces, dark]);
+    return new Map(topics.map((t, i) => [t, INKS[i % INKS.length]]));
+  }, [state.pieces]);
 
   const fresh = useMemo(() => {
     const seen = new Set(visit.seen);
     return new Set(
-      team.pieces
+      spaces
+        .filter((s) => s.kind === "team")
+        .flatMap((s) => maps[s.id]?.pieces ?? [])
         .filter((p) => p.sources[0].sharedBy !== name && !seen.has(p.id) && p.createdAt > visit.since)
         .map((p) => p.id),
     );
-  }, [team.pieces, visit.seen, visit.since, name]);
+  }, [spaces, maps, visit.seen, visit.since, name]);
+  const freshIn = useMemo(
+    () => new Map(spaces.map((s) => [s.id, s.kind === "team" ? (maps[s.id]?.pieces ?? []).filter((p) => fresh.has(p.id)).length : 0])),
+    [spaces, maps, fresh],
+  );
+
+  const people = useMemo(() => (personal ? [] : members(state, [name, space.by])), [state, personal, name, space.by]);
+  const focus = useMemo(() => people.find((m) => m.name === person)?.pieces ?? null, [people, person]);
 
   const topics = useMemo(
     () =>
@@ -75,17 +82,18 @@ export default function App() {
 
   const openRef = useRef(open);
   openRef.current = open;
-  const whereRef = useRef(where);
-  whereRef.current = where;
+  const personalRef = useRef(personal);
+  personalRef.current = personal;
   const linksRef = useRef(state.links);
   linksRef.current = state.links;
 
   const openPiece = useCallback(
     (id: string, fly = true) => {
       const from = openRef.current;
-      if (whereRef.current === "team" && from?.type === "piece" && from.id !== id && linksRef.current.some((l) => (l.a === id && l.b === from.id) || (l.b === id && l.a === from.id)))
+      if (!personalRef.current && from?.type === "piece" && from.id !== id && linksRef.current.some((l) => (l.a === id && l.b === from.id) || (l.b === id && l.a === from.id)))
         track("traverse");
       setOpen({ type: "piece", id });
+      setDrawer(null);
       visit.markSeen([id]);
       if (fly) requestAnimationFrame(() => engine.current?.flyTo(id));
     },
@@ -96,7 +104,7 @@ export default function App() {
     (hit: Hit) => {
       setTip(null);
       if (!hit) setOpen(null);
-      else if (hit.type === "node") openPiece(hit.id, matchMedia("(max-width: 760px)").matches);
+      else if (hit.type === "node") openPiece(hit.id, matchMedia("(max-width: 1100px)").matches);
       else if (hit.type === "link") setOpen({ type: "link", id: hit.id });
       else engine.current?.flyToTopic(hit.topic);
     },
@@ -120,27 +128,29 @@ export default function App() {
     };
   }, []);
 
-  const drawn = useRef<Where | null>(null);
+  const drawn = useRef<string | null>(null);
   useEffect(() => {
     const e = engine.current;
     if (!e || !engineReady) return;
-    e.inset = phone
-      ? { left: 0, right: 0, top: 118, bottom: open ? Math.round(innerHeight * 0.52) : 130 }
-      : { left: 215, right: open ? 390 : 0, top: 80, bottom: 30 };
-  }, [phone, open, engineReady]);
+    e.inset = compact
+      ? { left: 0, right: 0, top: 66, bottom: open ? Math.round(innerHeight * 0.52) : 84 }
+      : { left: 0, right: 0, top: 8, bottom: 76 };
+  }, [compact, open, engineReady]);
   useEffect(() => {
     if (!ready || !engineReady || !engine.current) return;
-    if (drawn.current !== where) engine.current.reset();
-    drawn.current = where;
+    if (drawn.current !== space.id) engine.current.reset();
+    drawn.current = space.id;
     engine.current.setData(state.pieces, state.links, colors);
-  }, [state, colors, ready, engineReady, where]);
+  }, [state, colors, ready, engineReady, space.id]);
   useEffect(() => {
     engine.current?.setView({
       selected: open?.type === "piece" ? open.id : null,
       selectedLink: open?.type === "link" ? open.id : null,
       fresh,
+      focus,
+      lines,
     });
-  }, [open, fresh, engineReady]);
+  }, [open, fresh, focus, lines, engineReady]);
 
   /* ----- people and changes ----- */
 
@@ -158,16 +168,16 @@ export default function App() {
     [name, setName, personal],
   );
 
-  const go = (to: Where) => {
-    if (to === where) return;
+  const go = (to: string) => {
+    if (to === space.id) return;
     setOpen(null);
     setTip(null);
-    setQuery("");
-    setWhere(to);
+    setPerson(null);
+    setSpace(to);
   };
 
   const run: Run = async (op) => {
-    const patch = await (personal ? mine : map).run(op);
+    const patch = await all.apply(space.id, op);
     if (!personal && (op.type === "setLink" || op.type === "removeLink")) track("link_edit");
     if (patch.focus) openPiece(patch.focus);
     return patch;
@@ -178,62 +188,65 @@ export default function App() {
     setClip(null);
     setShareTo(null);
   };
-  const shared = (patch: Patch, by: string, to: Where) => {
+  const shared = (patch: Patch, by: string, to: string) => {
+    const target = spaces.find((s) => s.id === to) ?? space;
     if (by && by !== name) setName(by);
-    if (to === "team") track("share");
+    if (target.kind === "team") track("share");
     closeShare();
-    if (to !== where) go(to);
+    go(to);
+    setPerson(null);
     const n = patch.links.length;
     setToast({
       key: Date.now(),
       text:
         patch.outcome === "merged"
-          ? `Already on ${to === "mine" ? "your" : "the"} map, so it was added as another source.`
+          ? `Already in ${target.name}, so it was added as another source.`
           : n
-            ? `On ${to === "mine" ? "your" : "the team"} map, with ${n} ${n === 1 ? "connection" : "connections"}.`
-            : `On ${to === "mine" ? "your" : "the team"} map. Nothing related yet.`,
+            ? `Added to ${target.name}, with ${n} ${n === 1 ? "connection" : "connections"}.`
+            : `Added to ${target.name}. Nothing related yet.`,
     });
     if (patch.focus) openPiece(patch.focus);
   };
 
-  /** Copies a piece to the other map, or opens it there if it already exists. */
-  const copyAcross = async (p: Piece) => {
-    const same = findSame((personal ? team : mine.state).pieces, p);
+  /** Copies a piece to another space, or opens it there if it already exists. */
+  const copyTo = async (p: Piece, to: Space) => {
+    const same = findSame(maps[to.id]?.pieces ?? [], p);
+    const s = p.sources[0];
     if (same) {
-      go(personal ? "team" : "mine");
+      go(to.id);
       openPiece(same.id);
-    } else if (personal) {
+    } else if (to.kind === "team") {
       // Goes through the share form, so the person sees what the team will. Private notes stay behind.
-      setClip({ url: p.sources[0].url ?? "", title: p.title, note: "" });
-      setShareTo("team");
+      setClip({ url: s.url ?? "", title: p.title, note: "" });
+      setShareTo(to.id);
       setDialog("share");
     } else {
-      const s = p.sources[0];
-      await mine.share({ url: s.url, title: p.title, site: s.site, text: p.summary, note: "", by: "You", topic: p.topic });
-      setToast({ key: Date.now(), text: "Saved to your map. Only you can see it there." });
+      await all.share(to.id, { url: s.url, title: p.title, site: s.site, text: p.summary, note: "", by: "You", topic: p.topic });
+      setToast({ key: Date.now(), text: `Copied to ${to.name}. Only you can see it there.` });
     }
   };
 
   /* ----- followed topics ----- */
 
-  const known = useRef<Set<string> | null>(null);
+  const known = useRef(new Map<string, Set<string>>());
   useEffect(() => {
-    if (!teamReady) return;
-    const before = known.current;
-    known.current = new Set(team.pieces.map((p) => p.id));
-    if (!before) return;
-    const landed = team.pieces.find((p) => !before.has(p.id) && follows.includes(p.topic) && p.sources[0].sharedBy !== name);
-    if (!landed) return;
-    const text = `New in ${landed.topic}: ${landed.title}`;
-    setToast({ key: Date.now(), text, pieceId: landed.id });
-    if (document.visibilityState === "hidden" && "Notification" in window && Notification.permission === "granted") {
-      try {
-        new Notification(`New in ${landed.topic}`, { body: landed.title });
-      } catch {
-        /* some phones only allow these from a service worker */
+    for (const s of spaces) {
+      const pieces = s.kind === "team" && teamReady ? maps[s.id]?.pieces : undefined;
+      if (!pieces) continue;
+      const before = known.current.get(s.id);
+      known.current.set(s.id, new Set(pieces.map((p) => p.id)));
+      const landed = before && pieces.find((p) => !before.has(p.id) && follows.includes(p.topic) && p.sources[0].sharedBy !== name);
+      if (!landed) continue;
+      setToast({ key: Date.now(), text: `New in ${landed.topic}: ${landed.title}`, pieceId: landed.id, space: s.id });
+      if (document.visibilityState === "hidden" && "Notification" in window && Notification.permission === "granted") {
+        try {
+          new Notification(`New in ${landed.topic}`, { body: landed.title });
+        } catch {
+          /* some phones only allow these from a service worker */
+        }
       }
     }
-  }, [team.pieces, teamReady, follows, name]);
+  }, [spaces, maps, teamReady, follows, name]);
 
   const toggleFollow = (topic: string) => {
     const on = follows.includes(topic);
@@ -268,9 +281,9 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       const typing = (e.target as HTMLElement).closest?.("input, textarea, select, dialog");
       if (e.key === "Escape" && !document.querySelector("dialog[open]")) {
+        setDrawer(null);
         setOpen(null);
-        setQuery("");
-        searchBox.current?.blur();
+        setPerson(null);
       } else if (!typing && !e.metaKey && !e.ctrlKey && !e.altKey) {
         if (e.key === "/") {
           e.preventDefault();
@@ -283,151 +296,131 @@ export default function App() {
   }, [ready]);
 
   const nextNew = () => {
-    go("team");
-    const list = team.pieces.filter((p) => fresh.has(p.id) && p.id !== open?.id);
-    const next = list[0];
+    const next = state.pieces.find((p) => fresh.has(p.id) && p.id !== open?.id);
     if (next) openPiece(next.id);
   };
-
-  const results = useMemo(() => matchPieces(state.pieces, query).slice(0, 8), [state.pieces, query]);
-  const pick = (id: string) => {
-    setQuery("");
-    setSearching(false);
-    searchBox.current?.blur();
-    openPiece(id);
+  const pickPerson = (who: string | null) => {
+    setPerson(who);
+    setOpen(null);
+    if (!who) return;
+    setDrawer(null);
+    requestAnimationFrame(() => engine.current?.fit());
   };
+
+  /* ----- drawers on small screens ----- */
+
+  const opener = useRef<HTMLElement | null>(null);
+  const openDrawer = (which: "controls" | "activity") => {
+    opener.current = document.activeElement as HTMLElement;
+    setOpen(null);
+    setDrawer(which);
+  };
+  useEffect(() => {
+    if (!compact) return setDrawer(null);
+    if (drawer) document.querySelector<HTMLElement>(`#${drawer} .drawer-close`)?.focus();
+    else opener.current?.focus();
+  }, [drawer, compact]);
 
   const piece = open?.type === "piece" ? state.pieces.find((p) => p.id === open.id) : undefined;
   const link = open?.type === "link" ? state.links.find((l) => l.id === open.id) : undefined;
   const tipLink = tip && state.links.find((l) => l.id === tip.id);
   const common = { state, colors, run, me, name: personal ? "You" : name, onClose: () => setOpen(null), personal };
-  const showResults = searching && query.trim().length > 0;
+  const search = <Search key={space.id} pieces={state.pieces} colors={colors} personal={personal} box={searchBox} onPick={openPiece} />;
+  const addLabel = personal ? "Add a piece" : "Share a piece";
+  const closer = compact && <button className="icon drawer-close" onClick={() => setDrawer(null)} aria-label="Close"><Icon name="close" /></button>;
 
   return (
-    <main className={piece || link ? "app has-panel" : "app"}>
-      <canvas ref={canvas} className="map" tabIndex={0} role="application"
-        aria-label={`Knowledge map with ${state.pieces.length} pieces. Arrow keys move, plus and minus zoom. Use search to open a piece.`} />
-
-      <header className="bar">
-        <h1>InfDiff</h1>
-        <div className="search">
-          <Icon name="search" />
-          <input ref={searchBox} type="search" value={query} placeholder={phone ? "Search" : "Search the map"} aria-label="Search the map" role="combobox"
-            aria-expanded={showResults} aria-controls="results" aria-activedescendant={showResults && results[cursor] ? `r-${results[cursor].id}` : undefined}
-            onFocus={() => setSearching(true)} onBlur={() => setTimeout(() => setSearching(false), 150)}
-            onChange={(e) => { setQuery(e.target.value); setCursor(0); }}
-            onKeyDown={(e) => {
-              if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-                e.preventDefault();
-                setCursor((c) => Math.max(0, Math.min(results.length - 1, c + (e.key === "ArrowDown" ? 1 : -1))));
-              } else if (e.key === "Enter" && results[cursor]) pick(results[cursor].id);
-            }} />
-          {showResults && (
-            <ul id="results" role="listbox">
-              {results.map((p, i) => (
-                <li key={p.id} id={`r-${p.id}`} role="option" aria-selected={i === cursor} onPointerDown={(e) => { e.preventDefault(); pick(p.id); }}>
-                  <i style={{ background: colors.get(p.topic) }} />
-                  <span>{p.title}<small>{p.topic}, shared by {p.sources[0].sharedBy}</small></span>
-                </li>
-              ))}
-              {!results.length && <li className="meta">Nothing on the map matches “{query}”.</li>}
-            </ul>
-          )}
+    <main className="app">
+      <aside id="controls" className={drawer === "controls" ? "side left shown" : "side left"} aria-label="Control panel">
+        <div className="brand"><h1>InfDiff</h1>{mode === "demo" && teamReady && !personal && <small title="Teammates won't see it until a shared database is connected.">Demo, this browser only</small>}{closer}</div>
+        {!compact && search}
+        <button className="button primary big" disabled={!ready} onClick={() => { setDrawer(null); setDialog("share"); }}><Icon name="plus" />{addLabel}</button>
+        <div className="areas">
+          <Topics topics={topics} follows={follows} onFollow={personal ? null : toggleFollow}
+            onJump={(t) => { setOpen(null); setDrawer(null); requestAnimationFrame(() => engine.current?.flyToTopic(t)); }} />
+          <LineSwitches lines={lines} onChange={setLines} />
+          <Overview mini={mini} onZoom={(f) => engine.current?.zoomBy(f)} onFit={() => engine.current?.fit()} />
+          <SpaceArea key={space.id} space={space} state={state} demo={mode === "demo"}
+            onReplace={(m) => { setOpen(null); all.replace(space.id, m); }}
+            onRename={(n) => all.renameSpace(space, n)}
+            onRemove={async () => { await all.removeSpace(space); go(TEAM.id); setToast({ key: Date.now(), text: `${space.name} was deleted.` }); }} />
         </div>
-        <div className="actions">
-          {fresh.size > 0 && <button className="button new" onClick={nextNew}>{fresh.size} new</button>}
-          {!personal && <button className="icon" onClick={() => { setDialog("board"); track("leaderboard"); }} aria-label="Leaderboard" title="Leaderboard"><Icon name="trophy" /></button>}
-          <button className="icon" onClick={() => setDialog("settings")} aria-label="Settings" title="Settings"><Icon name="gear" /></button>
-          <button className="button primary" disabled={!ready} aria-label={personal ? "Add" : "Share"} onClick={() => setDialog("share")}><Icon name="plus" /><span>{personal ? "Add" : "Share"}</span></button>
+        <div className="side-foot">
+          {!personal && <button className="text" onClick={() => { setDialog("board"); track("leaderboard"); }}><Icon name="trophy" />Leaderboard</button>}
+          <button className="text" onClick={() => setDialog("settings")}><Icon name="gear" />Settings</button>
         </div>
-      </header>
+      </aside>
 
-      <div className="maps"><WherePicker value={where} onChange={go} badge={personal ? fresh.size : 0} /></div>
-
-      {topics.length > 0 && (
-        <nav className="topics" aria-label="Topics">
-          {topics.map((t) => (
-            <div key={t.topic}>
-              <button className="jump" onClick={() => { setOpen(null); requestAnimationFrame(() => engine.current?.flyToTopic(t.topic)); }}>
-                <i style={{ background: t.color }} />
-                <span>{t.topic}</span>
-                <small>{t.count}</small>
-                {t.fresh > 0 && <b aria-label={`${t.fresh} new`}>{t.fresh}</b>}
-              </button>
-              {!personal && <button className="follow" aria-pressed={follows.includes(t.topic)} aria-label={`Follow ${t.topic}`} title={follows.includes(t.topic) ? "Following" : "Follow"} onClick={() => toggleFollow(t.topic)}>
-                <Icon name="bell" filled={follows.includes(t.topic)} />
-              </button>}
-            </div>
-          ))}
-        </nav>
-      )}
-
-      <div className="corner">
-        <ul className="key" aria-label="Line styles">
-          <li><LinkMark link={{ strength: 3, kind: "Shared topic" }} />Strong</li>
-          <li><LinkMark link={{ strength: 2, kind: "Shared topic" }} />Medium</li>
-          <li><LinkMark link={{ strength: 1, kind: "Shared topic" }} />Weak, shown when selected</li>
-          <li><LinkMark link={{ strength: 3, kind: "Opposing view" }} />Opposing view</li>
-        </ul>
-        {personal ? <p className="demo">Only you can see this map</p> : mode === "demo" && ready && <p className="demo">Demo map, saved only in this browser</p>}
-      </div>
-
-      <div className="overview">
-        <canvas ref={mini} aria-hidden />
-        <div className="zoom">
-          <button className="icon" onClick={() => engine.current?.zoomBy(1.4)} aria-label="Zoom in"><Icon name="plus" /></button>
-          <button className="icon" onClick={() => engine.current?.zoomBy(1 / 1.4)} aria-label="Zoom out"><Icon name="minus" /></button>
-          <button className="icon" onClick={() => engine.current?.fit()} aria-label="Show the whole map"><Icon name="fit" /></button>
-        </div>
-      </div>
-
-      {tip && tipLink && (
-        <div className="tip" style={{ left: Math.min(tip.x, (canvas.current?.clientWidth ?? 9999) - 260), top: tip.y + 16 }}>
-          <b>{tipLink.kind}</b>
-          {tipLink.label}
-        </div>
-      )}
-
-      {piece && <PiecePanel key={piece.id} piece={piece} {...common} elsewhere={!!findSame((personal ? team : mine.state).pieces, piece)} onCopy={() => copyAcross(piece)} onOpen={openPiece} onOpenLink={(id) => setOpen({ type: "link", id })} />}
-      {link && <LinkPanel key={link.id} link={link} {...common} onOpen={openPiece} />}
-
-      {personal && !state.pieces.length && (
-        <div className="center">
-          <h2>Your own map starts here</h2>
-          <p>Keep links, ideas and notes that only you can see. Related ones connect, just like on the team map, and you can share any of them with the team later.</p>
-          <button className="button primary big" onClick={() => setDialog("share")}>Add a piece</button>
-        </div>
-      )}
-      {!personal && ready && !state.pieces.length && (
-        <div className="center">
-          <h2>Nothing on the map yet</h2>
-          <p>Share the first link. Each one after that finds its own place next to what it relates to.</p>
-          <button className="button primary big" onClick={() => setDialog("share")}>Share a piece</button>
-        </div>
-      )}
-      {!personal && status === "error" && (
-        <div className="center" role="alert">
-          <h2>The map didn't load</h2>
-          <p>{map.problem}</p>
-          <button className="button primary big" onClick={() => void map.refresh()}>Try again</button>
-        </div>
-      )}
-
-      <div className="toasts" role="status">
-        {toast && (
-          <div className="toast" key={toast.key}>
-            <span>{toast.text}</span>
-            {toast.pieceId && <button className="text" onClick={() => { go("team"); openPiece(toast.pieceId!); setToast(null); }}>Open</button>}
+      <div className="stage">
+        <canvas ref={canvas} className="map" tabIndex={0} role="application"
+          aria-label={`${space.name}, a knowledge map with ${state.pieces.length} pieces. Arrow keys move, plus and minus zoom. Use search to open a piece.`} />
+        {compact && (
+          <div className="bar">
+            <button className="icon" onClick={() => openDrawer("controls")} aria-label="Control panel"><Icon name="gear" /></button>
+            {search}
+            <button className="icon" onClick={() => openDrawer("activity")} aria-label={`Members and recent additions${freshIn.get(space.id) ? `, ${freshIn.get(space.id)} new` : ""}`}>
+              <Icon name="people" />{!!freshIn.get(space.id) && <b className="dot" />}
+            </button>
+            <button className="icon solid" disabled={!ready} onClick={() => setDialog("share")} aria-label={addLabel}><Icon name="plus" /></button>
           </div>
         )}
+
+        {tip && tipLink && (
+          <div className="tip" style={{ left: Math.max(8, Math.min(tip.x, (canvas.current?.clientWidth ?? 9999) - 260)), top: tip.y + 16 }}>
+            <b>{tipLink.kind}</b>
+            {tipLink.label}
+          </div>
+        )}
+
+        {ready && !state.pieces.length && (
+          <div className="center">
+            <h2>{personal ? "A space of your own" : `Nothing in ${space.name} yet`}</h2>
+            <p>{personal ? "Keep links, ideas and notes that only you can see. Related ones connect, and you can copy any of them to a team space later." : "Share the first link. Each one after that finds its own place next to what it relates to."}</p>
+            <button className="button primary big" onClick={() => setDialog("share")}>{addLabel}</button>
+          </div>
+        )}
+        {!personal && status === "error" && (
+          <div className="center" role="alert">
+            <h2>The map didn&apos;t load</h2>
+            <p>{all.problem}</p>
+            <button className="button primary big" onClick={() => void all.refresh()}>Try again</button>
+          </div>
+        )}
+
+        <div className="toasts" role="status">
+          {toast && (
+            <div className="toast" key={toast.key}>
+              <span>{toast.text}</span>
+              {toast.pieceId && <button className="text" onClick={() => { go(toast.space!); openPiece(toast.pieceId!); setToast(null); }}>Open</button>}
+            </div>
+          )}
+        </div>
+        <Dock spaces={spaces} active={space.id} fresh={freshIn} onGo={go} onAdd={() => setDialog("space")} />
       </div>
 
+      <aside id="activity" className={drawer === "activity" ? "side right shown" : "side right"} aria-label="Members and recent additions">
+        {closer}
+        <Members list={people} me={name} picked={person} onPick={pickPerson} personal={personal} />
+        <Recent pieces={state.pieces} colors={colors} fresh={fresh} by={person} personal={personal} open={piece?.id ?? null} onOpen={openPiece} onNext={nextNew} onClear={() => setPerson(null)} />
+      </aside>
+      {drawer && <button className="scrim" aria-hidden tabIndex={-1} onClick={() => setDrawer(null)} />}
+
+      {piece && <PiecePanel key={piece.id} piece={piece} {...common} others={spaces.filter((s) => s.id !== space.id).map((s) => ({ space: s, has: !!findSame(maps[s.id]?.pieces ?? [], piece) }))} onCopy={(to) => copyTo(piece, to)} onOpen={openPiece} onOpenLink={(id) => setOpen({ type: "link", id })} />}
+      {link && <LinkPanel key={link.id} link={link} {...common} onOpen={openPiece} />}
+
       {dialog === "share" && ready && (
-        <ShareDialog clip={clip} start={shareTo ?? where} name={name} claude={map.claude && mode === "shared"} onShare={(d: Draft, to: Where) => (to === "mine" ? mine : map).share(d)} onDone={shared} onClose={closeShare} />
+        <ShareDialog clip={clip} spaces={spaces} start={shareTo ?? space.id} name={name} claude={all.claude && mode === "shared"} onShare={(d: Draft, to: string) => all.share(to, d)} onDone={shared} onClose={closeShare} />
       )}
-      {dialog === "board" && <Leaderboard state={team} name={name} onClose={() => setDialog(null)} />}
+      {dialog === "space" && (
+        <SpaceDialog onClose={() => setDialog(null)} onCreate={async (n, kind) => {
+          const made = await all.addSpace(n, kind, name);
+          setDialog(null);
+          go(made.id);
+        }} />
+      )}
+      {dialog === "board" && <Leaderboard state={state} space={space.name} name={name} onClose={() => setDialog(null)} />}
       {dialog === "settings" && (
-        <Settings name={name} setName={setName} mode={mode} claude={map.claude} stats={map.stats} onReplace={(k) => { setOpen(null); map.replaceDemo(k); }} personal={mine.state} onPersonal={(m) => { setOpen(null); mine.replace(m); }} onClose={() => setDialog(null)} />
+        <Settings name={name} setName={setName} mode={mode} claude={all.claude} stats={all.stats} onReplace={(k) => { setOpen(null); all.replaceDemo(k); }} onClose={() => setDialog(null)} />
       )}
       {askName && <NameDialog onDone={askName} />}
     </main>

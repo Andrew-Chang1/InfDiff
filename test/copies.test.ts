@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { applyPatch, computePatch } from "@/lib/core";
-import { findSame, readCopy } from "@/lib/personal";
+import { findSame, readCopy } from "@/lib/copies";
 import { sampleMap } from "@/lib/seed";
 
 it("round-trips a downloaded copy", () => {

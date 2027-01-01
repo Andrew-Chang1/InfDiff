@@ -83,3 +83,13 @@ export interface Patch {
   focus?: string;
   outcome?: "added" | "merged";
 }
+
+/** One mind map. Team spaces are shared; private ones stay in the person's browser. */
+export interface Space {
+  id: string;
+  name: string;
+  kind: "team" | "private";
+  at: number;
+  /** Who made it, when known. */
+  by?: string;
+}

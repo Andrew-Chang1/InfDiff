@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import "@fontsource-variable/schibsted-grotesk";
+import "@fontsource-variable/geist";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -11,10 +11,7 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
-  themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#e6edef" },
-    { media: "(prefers-color-scheme: dark)", color: "#10191f" },
-  ],
+  themeColor: "#0a0a0a",
 };
 
 export default function Layout({ children }: { children: React.ReactNode }) {

@@ -11,6 +11,7 @@ export async function POST(req: Request) {
     const stop = gate(req);
     if (stop) return stop;
     if (!isShared()) return Response.json({ error: "No shared map is configured." }, { status: 409 });
+    const space = new URL(req.url).searchParams.get("space") || "team";
     const b = await req.json();
     const s = (v: unknown, n: number) => (typeof v === "string" ? v.trim().slice(0, n) : "");
     const draft: Draft = {
@@ -21,8 +22,8 @@ export async function POST(req: Request) {
       note: s(b.note, 600),
       by: s(b.by, 40),
     };
-    const analysis = mayUseClaude() && draft.title ? await analyze(await load(), draft) : null;
-    return Response.json(await mutate({ type: "add", draft, analysis }));
+    const analysis = mayUseClaude() && draft.title ? await analyze(await load(space), draft) : null;
+    return Response.json(await mutate(space, { type: "add", draft, analysis }));
   } catch (e) {
     return failure(e);
   }
