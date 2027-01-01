@@ -357,7 +357,6 @@ export default function App() {
           <button className="button primary big" onClick={() => void map.refresh()}>Try again</button>
         </div>
       )}
-      {status === "locked" && <Lock onUnlock={map.unlock} />}
 
       <div className="toasts" role="status">
         {toast && (
@@ -377,18 +376,5 @@ export default function App() {
       )}
       {askName && <NameDialog onDone={askName} />}
     </main>
-  );
-}
-
-function Lock({ onUnlock }: { onUnlock(code: string): Promise<void> }) {
-  const [code, setCode] = useState("");
-  const [tried, setTried] = useState(false);
-  return (
-    <form className="center form" onSubmit={async (e) => { e.preventDefault(); await onUnlock(code); setTried(true); }}>
-      <h2>Open your team's map</h2>
-      <label>Team passcode<input autoFocus type="password" value={code} onChange={(e) => { setCode(e.target.value); setTried(false); }} required /></label>
-      {tried && <p className="error" role="alert">That passcode isn't right.</p>}
-      <button className="button primary big">Open the map</button>
-    </form>
   );
 }

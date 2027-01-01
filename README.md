@@ -9,18 +9,21 @@ npm install
 npm run dev
 ```
 
-With no settings it opens in **demo mode**: a sample map with made-up pieces, saved only in your browser.
+There is no login in development. With no settings it opens in **demo mode**: a sample map with made-up pieces, saved only in your browser.
 
 `npm test` runs the unit tests and `npm run build` makes a production build.
+
+## The login wall
+
+A deployed site shows nothing until someone enters the password. Set it in Vercel under **Settings, Environment Variables** as `TEAM_PASSCODE`, then redeploy. Until it is set, the site stays locked. A login lasts 30 days on each device, and changing the password signs everyone out. Never put the password in this repository.
 
 ## Turn on the shared team map
 
 On Vercel, in the project:
 
 1. **Storage**: add an Upstash Redis database and connect it to the project. This sets `KV_REST_API_URL` and `KV_REST_API_TOKEN`.
-2. **Settings, Environment Variables**: add `TEAM_PASSCODE`. The shared map stays closed until this is set.
-3. Optional: add `ANTHROPIC_API_KEY` so Claude writes summaries, topics and link reasons. Each share makes one billed Claude call. Without it, links come from comparing wording.
-4. Redeploy.
+2. Optional: add `ANTHROPIC_API_KEY` so Claude writes summaries, topics and link reasons. Each share makes one billed Claude call. Without it, links come from comparing wording.
+3. Redeploy.
 
 ## How it works
 
@@ -30,6 +33,7 @@ On Vercel, in the project:
 | Word-overlap similarity | `src/lib/text.ts` |
 | Claude analysis | `src/lib/analyze.ts` |
 | Reading a shared page safely | `src/lib/extract.ts` |
+| Login wall | `src/proxy.ts`, `src/lib/session.ts` |
 | Shared storage | `src/lib/store.ts` |
 | Leaderboard scoring | `src/lib/leaderboard.ts` |
 | Map layout, movement and drawing | `src/components/engine.ts` |
@@ -38,7 +42,7 @@ The same rules run in the browser (demo) and on the server (shared).
 
 ## Limits of this version
 
-- One passcode opens the map, and people type their own names. There are no accounts, so names and votes rest on trust.
+- One shared password opens the map, and people type their own names. There are no accounts, so names and votes rest on trust.
 - Followed topics alert you only while InfDiff is open in a tab.
 - Sharing is by link, by title, or with the bookmark button in Settings. There is no Slack bot yet.
 - The map refreshes every six seconds.

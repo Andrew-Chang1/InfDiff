@@ -157,6 +157,7 @@ td b { font-size: 17px; }
 .stats dd { font-weight: 700; font-variant-numeric: tabular-nums; }
 
 .center { position: absolute; z-index: 2; inset: 0; margin: auto; width: min(360px, calc(100vw - 40px)); height: fit-content; display: grid; gap: 14px; }
+.wordmark { font-size: 30px; font-weight: 800; letter-spacing: -0.03em; }
 .toasts { position: absolute; z-index: 6; left: 50%; bottom: 26px; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 32px); pointer-events: none; }
 .toast { display: flex; align-items: center; gap: 14px; padding: 10px 16px; border-radius: 10px; background: var(--ink); color: var(--water); pointer-events: auto; animation: rise 0.25s ease-out; }
 .has-panel .toasts { left: calc(50% - 280px); }

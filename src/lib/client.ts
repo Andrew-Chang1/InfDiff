@@ -6,7 +6,7 @@ import type { Extracted } from "./extract";
 import { sampleMap } from "./seed";
 import type { Draft, MapState, Op, Patch } from "./types";
 
-const KEY = { demo: "infdiff.demo", pass: "infdiff.passcode" };
+const KEY = { demo: "infdiff.demo" };
 
 export function readLocal<T>(key: string, fallback: T): T {
   try {
@@ -35,10 +35,7 @@ async function api<T>(path: string, body?: unknown): Promise<T> {
   try {
     res = await fetch(path, {
       method: body ? "POST" : "GET",
-      headers: {
-        ...(body ? { "content-type": "application/json" } : {}),
-        "x-passcode": encodeURIComponent(readLocal(KEY.pass, "")),
-      },
+      headers: body ? { "content-type": "application/json" } : undefined,
       body: body ? JSON.stringify(body) : undefined,
       cache: "no-store",
     });
@@ -47,6 +44,11 @@ async function api<T>(path: string, body?: unknown): Promise<T> {
   }
   if (res.status === 204) return undefined as T;
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401) {
+    // The session ended or the password changed: back to the login page.
+    location.assign(`/login?next=${encodeURIComponent(location.pathname + location.search)}`);
+    throw new ApiError("Log in again to continue.", 401);
+  }
   if (!res.ok) throw new ApiError(data.error ?? "Something went wrong. Try again.", res.status, data.unreadable);
   return data as T;
 }
@@ -54,7 +56,7 @@ async function api<T>(path: string, body?: unknown): Promise<T> {
 export const readPage = (url: string) => api<Extracted>("/api/extract", { url });
 export const track = (name: EventName) => void api("/api/event", { name }).catch(() => {});
 
-type Status = "loading" | "ready" | "locked" | "error";
+type Status = "loading" | "ready" | "error";
 
 /** The map, wherever it lives: this browser in demo mode, or the team's database. */
 export function useMap() {
@@ -94,11 +96,9 @@ export function useMap() {
       setStatus("ready");
     } catch (e) {
       const err = e as ApiError;
-      if (err.status === 401) setStatus("locked");
-      else {
-        setProblem(err.message);
-        setStatus((s) => (s === "ready" ? s : "error"));
-      }
+      if (err.status === 401) return;
+      setProblem(err.message);
+      setStatus((s) => (s === "ready" ? s : "error"));
     }
   }, [set]);
 
@@ -152,15 +152,8 @@ export function useMap() {
     },
     [set],
   );
-  const unlock = useCallback(
-    (code: string) => {
-      writeLocal(KEY.pass, code);
-      return refresh();
-    },
-    [refresh],
-  );
 
-  return { state, status, mode, claude, stats, problem, run, share, refresh, replaceDemo, unlock };
+  return { state, status, mode, claude, stats, problem, run, share, refresh, replaceDemo };
 }
 
 const VISIT_GAP = 30 * 60_000;

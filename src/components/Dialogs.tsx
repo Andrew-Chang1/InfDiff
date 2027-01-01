@@ -152,7 +152,7 @@ export function Settings({ name, setName, mode, claude, stats, onReplace, onClos
         <h3>Where this map lives</h3>
         <p>
           {mode === "shared"
-            ? "On your team's shared map. Everyone with the passcode sees the same pieces."
+            ? "On your team's shared map. Everyone with the password sees the same pieces."
             : "Only in this browser. Teammates won't see what you add until a shared database is connected."}{" "}
           {claude && mode === "shared" ? "Claude writes the summaries and links." : "Links are found by comparing wording."}
         </p>
@@ -172,6 +172,7 @@ export function Settings({ name, setName, mode, claude, stats, onReplace, onClos
           </div>
         )}
       </section>
+      <form method="post" action="/api/logout"><button className="button">Log out</button></form>
       {mode === "shared" && (
         <section>
           <h3>Pilot numbers</h3>
