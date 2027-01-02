@@ -420,7 +420,7 @@ export default function App() {
       )}
       {dialog === "board" && <Leaderboard state={state} space={space.name} name={name} onClose={() => setDialog(null)} />}
       {dialog === "settings" && (
-        <Settings name={name} setName={setName} mode={mode} claude={all.claude} stats={all.stats} onReplace={(k) => { setOpen(null); all.replaceDemo(k); }} onClose={() => setDialog(null)} />
+        <Settings name={name} setName={setName} mode={mode} claude={all.claude} stats={all.stats} found={all.found} onReplace={(k) => { setOpen(null); all.replaceDemo(k); }} onClose={() => setDialog(null)} />
       )}
       {askName && <NameDialog onDone={askName} />}
     </main>

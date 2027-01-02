@@ -13,6 +13,12 @@ There is no login in development. With no settings it opens in **demo mode**: a 
 
 `npm test` runs the unit tests and `npm run build` makes a production build.
 
+[Bombadil](https://github.com/antithesishq/bombadil) clicks around by itself looking for faults. Run it on a local copy only: on the live site it would add, edit and delete real pieces.
+
+```bash
+npx bombadil browser test http://localhost:3000 --headless --time-limit 1m
+```
+
 ## Spaces
 
 A space is one mind map. The pills at the bottom switch between them, and the **+** adds another.
@@ -38,7 +44,7 @@ A deployed site shows nothing until someone enters the password. Set it in Verce
 
 On Vercel, in the project:
 
-1. **Storage**: add an Upstash Redis database and connect it to the project. This sets `KV_REST_API_URL` and `KV_REST_API_TOKEN`.
+1. **Storage**: add an Upstash Redis database and connect it to the project. This sets `KV_REST_API_URL` and `KV_REST_API_TOKEN`. A prefix in front of both names is fine. If the site stays in demo mode, **Settings** in InfDiff lists the database variables it can see.
 2. Optional: add `ANTHROPIC_API_KEY` so Claude writes summaries, topics and link reasons. Each share makes one billed Claude call. Without it, links come from comparing wording.
 3. Redeploy.
 

@@ -134,8 +134,8 @@ export function Leaderboard({ state, space, name, onClose }: { state: MapState; 
   );
 }
 
-export function Settings({ name, setName, mode, claude, stats, onReplace, onClose }: {
-  name: string; setName(n: string): void; mode: "demo" | "shared"; claude: boolean; stats: Record<string, number>;
+export function Settings({ name, setName, mode, claude, stats, found, onReplace, onClose }: {
+  name: string; setName(n: string): void; mode: "demo" | "shared"; claude: boolean; stats: Record<string, number>; found: string[];
   onReplace(k: "sample" | "empty"): void; onClose(): void;
 }) {
   const clip = useRef<HTMLAnchorElement>(null);
@@ -165,6 +165,13 @@ export function Settings({ name, setName, mode, claude, stats, onReplace, onClos
             : "Only in this browser. Teammates won't see what you add until a shared database is connected."}{" "}
           {claude && mode === "shared" ? "Claude writes the summaries and links." : "Links are found by comparing wording."}
         </p>
+        {mode === "demo" && (
+          <p className="meta" style={{ overflowWrap: "anywhere" }}>
+            {found.length
+              ? `This deployment can see ${found.join(", ")}, but not a matching KV_REST_API_URL and KV_REST_API_TOKEN.`
+              : "This deployment can't see any database variables. Connect an Upstash Redis database in Vercel, then redeploy."}
+          </p>
+        )}
         {mode === "demo" && (
           <div className="row">
             {sure ? (

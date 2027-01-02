@@ -1,18 +1,18 @@
 import "server-only";
 import type { Link, MapState, Op, Patch, Piece, Space } from "./types";
 import { computePatch, newId, OpError } from "./core";
+import { findDatabase } from "./database";
 import { MAX_SPACES, spaceName, TEAM } from "./spaces";
 
-const URL_ = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
-const TOKEN = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
-export const isShared = () => !!(URL_ && TOKEN);
+const DB = findDatabase(process.env);
+export const isShared = () => !!DB;
 
 type Cmd = (string | number)[];
 
 async function redis<T = unknown>(cmds: Cmd[], atomic = false): Promise<T[]> {
-  const res = await fetch(`${URL_!.replace(/\/$/, "")}/${atomic ? "multi-exec" : "pipeline"}`, {
+  const res = await fetch(`${DB!.url}/${atomic ? "multi-exec" : "pipeline"}`, {
     method: "POST",
-    headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+    headers: { authorization: `Bearer ${DB!.token}`, "content-type": "application/json" },
     body: JSON.stringify(cmds),
     cache: "no-store",
   });

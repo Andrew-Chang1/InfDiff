@@ -60,7 +60,7 @@ export const readPage = (url: string) => api<Extracted>("/api/extract", { url })
 export const track = (name: EventName) => void api("/api/event", { name }).catch(() => {});
 
 type Status = "loading" | "ready" | "error";
-type Loaded = { mode: "demo" | "shared"; claude: boolean; stats?: Record<string, number>; space?: string; spaces?: Space[] } & Partial<MapState>;
+type Loaded = { mode: "demo" | "shared"; claude: boolean; stats?: Record<string, number>; space?: string; spaces?: Space[]; found?: string[] } & Partial<MapState>;
 
 const LISTS = { private: "infdiff.private", demo: "infdiff.demo-spaces" };
 const keyOf = (id: string) => (id === TEAM.id ? "infdiff.demo" : id === MINE.id ? "infdiff.mine" : `infdiff.space.${id}`);
@@ -78,6 +78,7 @@ export function useSpaces(active: string) {
   const [claude, setClaude] = useState(false);
   const [stats, setStats] = useState<Record<string, number>>({});
   const [problem, setProblem] = useState("");
+  const [found, setFound] = useState<string[]>([]);
   const now = useRef({ maps, team, own, mode, active, ready: false, writes: 0 });
   now.current.active = active;
 
@@ -117,6 +118,7 @@ export function useSpaces(active: string) {
         now.current.mode = r.mode;
         setMode(r.mode);
         setClaude(r.claude);
+        setFound(r.found ?? []);
         if (r.mode === "shared") {
           setStats(r.stats ?? {});
           // Skip a reading that started before our own change landed.
@@ -258,7 +260,7 @@ export function useSpaces(active: string) {
 
   const replaceDemo = (kind: "sample" | "empty") => save(TEAM.id, kind === "sample" ? sampleMap() : EMPTY);
 
-  return { spaces: [...team, ...own], maps, status, mode, claude, stats, problem, apply, share, refresh, replace: save, replaceDemo, addSpace, renameSpace, removeSpace };
+  return { spaces: [...team, ...own], maps, status, mode, claude, stats, found, problem, apply, share, refresh, replace: save, replaceDemo, addSpace, renameSpace, removeSpace };
 }
 
 const VISIT_GAP = 30 * 60_000;
