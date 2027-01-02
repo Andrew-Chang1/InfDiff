@@ -13,6 +13,16 @@ export interface Source {
   at: number;
 }
 
+export interface Todo {
+  id: string;
+  text: string;
+  /** Who it's assigned to. */
+  to: string;
+  done: boolean;
+  by: string;
+  at: number;
+}
+
 export interface Piece {
   id: string;
   title: string;
@@ -24,6 +34,8 @@ export interface Piece {
   /** First entry is the main source; the rest are other coverage of the same thing. */
   sources: Source[];
   useful: { by: string; at: number }[];
+  /** Missing on pieces saved before to-dos existed. */
+  todos?: Todo[];
 }
 
 export interface Link {
@@ -69,6 +81,9 @@ export type Op =
   | { type: "useful"; pieceId: string; by: string }
   | { type: "editPiece"; pieceId: string; by: string; title?: string; topic?: string; note?: string }
   | { type: "removePiece"; pieceId: string; by: string }
+  | { type: "addTodo"; pieceId: string; by: string; text: string; to: string }
+  | { type: "setTodo"; pieceId: string; todoId: string; by: string; done?: boolean; to?: string }
+  | { type: "removeTodo"; pieceId: string; todoId: string; by: string }
   | { type: "splitSource"; pieceId: string; sourceId: string; by: string }
   | { type: "setLink"; a: string; b: string; by: string; strength: Strength; kind: LinkKind; label: string }
   | { type: "removeLink"; linkId: string; by: string };

@@ -405,7 +405,7 @@ export default function App() {
       </aside>
       {drawer && <button className="scrim" aria-hidden tabIndex={-1} onClick={() => setDrawer(null)} />}
 
-      {piece && <PiecePanel key={piece.id} piece={piece} {...common} others={spaces.filter((s) => s.id !== space.id).map((s) => ({ space: s, has: !!findSame(maps[s.id]?.pieces ?? [], piece) }))} onCopy={(to) => copyTo(piece, to)} onOpen={openPiece} onOpenLink={(id) => setOpen({ type: "link", id })} />}
+      {piece && <PiecePanel key={piece.id} piece={piece} {...common} people={people.map((m) => m.name)} others={spaces.filter((s) => s.id !== space.id).map((s) => ({ space: s, has: !!findSame(maps[s.id]?.pieces ?? [], piece) }))} onCopy={(to) => copyTo(piece, to)} onOpen={openPiece} onOpenLink={(id) => setOpen({ type: "link", id })} />}
       {link && <LinkPanel key={link.id} link={link} {...common} onOpen={openPiece} />}
 
       {dialog === "share" && ready && (

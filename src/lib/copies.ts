@@ -1,3 +1,4 @@
+import { MAX_TODOS } from "./core";
 import { canonicalUrl } from "./text";
 import { LINK_KINDS, type Link, type MapState, type Piece } from "./types";
 
@@ -45,7 +46,11 @@ export function readCopy(text: string): MapState {
     const terms = Object.fromEntries(
       Object.entries((p.terms ?? {}) as object).filter((e): e is [string, number] => Number.isFinite(e[1])).slice(0, 40),
     );
-    return [{ id, title, summary: str(p.summary, 600), topic: str(p.topic, 40) || "General", terms, createdAt: num(p.createdAt), sources, useful: [] }];
+    const todos = list(p.todos).flatMap((t, i) => {
+      const text = str(t.text, 200);
+      return text ? [{ id: str(t.id, 60) || `${id}-t${i}`, text, to: str(t.to, 40) || "You", done: t.done === true, by: str(t.by, 40) || "You", at: num(t.at) }] : [];
+    });
+    return [{ id, title, summary: str(p.summary, 600), topic: str(p.topic, 40) || "General", terms, createdAt: num(p.createdAt), sources, useful: [], todos: todos.slice(0, MAX_TODOS) }];
   });
   const ids = new Set(pieces.map((p) => p.id));
   const links: Link[] = list(o.links).flatMap((l) => {

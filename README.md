@@ -34,7 +34,9 @@ A space is one mind map. The pills at the bottom switch between them, and the **
 - **Right**: the space's members, then its most recent additions. Pick a member to see only what they added. Opening a piece shows its details here.
 - Below 1100 pixels wide, both sides become drawers opened from the top bar.
 
-There are no accounts, so members are the people who have shared or voted in a space.
+Each piece has a to-do list in its details, and every to-do is assigned to one person. In a private space they are all yours.
+
+There are no accounts, so members are the people who have shared, voted or been given a to-do in a space.
 
 ## The login wall
 

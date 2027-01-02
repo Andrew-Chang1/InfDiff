@@ -309,7 +309,7 @@ export function Members({ list, me, picked, onPick, personal }: {
         <p className="meta">Only you. Teammates can&apos;t see this space, but you can copy any piece to a team space.</p>
       ) : (
         <>
-          {!list.length && <p className="meta">People show up here once they share or vote.</p>}
+          {!list.length && <p className="meta">People show up here once they share, vote or get a to-do.</p>}
           <ul>
             {list.map((m) => (
               <li key={m.name}>

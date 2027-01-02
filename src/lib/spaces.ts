@@ -25,7 +25,7 @@ export interface Member {
   last: number;
 }
 
-/** There are no accounts, so a space's members are the people who have shared or voted in it. */
+/** There are no accounts, so a space's members are the people who have shared, voted or been given a to-do in it. */
 export function members({ pieces }: MapState, also: (string | undefined)[] = []): Member[] {
   const all = new Map<string, Member>();
   const get = (name: string) => {
@@ -36,6 +36,7 @@ export function members({ pieces }: MapState, also: (string | undefined)[] = [])
   for (const n of also) if (n) get(n);
   for (const p of pieces) {
     for (const s of p.sources) get(s.sharedBy).pieces.add(p.id);
+    for (const t of p.todos ?? []) get(t.to);
     for (const { by, at } of [...p.sources.map((s) => ({ by: s.sharedBy, at: s.at })), ...p.useful]) get(by).last = Math.max(get(by).last, at);
   }
   return [...all.values()].sort((a, b) => b.last - a.last || a.name.localeCompare(b.name));

@@ -2,7 +2,7 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { ago } from "@/lib/client";
 import { linkId } from "@/lib/core";
-import { LINK_KINDS, type Link, type LinkKind, type MapState, type Op, type Piece, type Space, type Strength } from "@/lib/types";
+import { LINK_KINDS, type Link, type LinkKind, type MapState, type Op, type Piece, type Space, type Strength, type Todo } from "@/lib/types";
 import { Icon, LinkMark, STRENGTH_NAME } from "./bits";
 
 export type Run = (op: Exclude<Op, { type: "add" }>) => Promise<unknown>;
@@ -41,8 +41,8 @@ export function matchPieces(pieces: Piece[], q: string): Piece[] {
 }
 
 export function PiecePanel({
-  piece, state, colors, run, me, name, personal, onClose, onOpen, onOpenLink, others, onCopy,
-}: Common & { piece: Piece; onOpen(id: string): void; onOpenLink(id: string): void; others: { space: Space; has: boolean }[]; onCopy(to: Space): Promise<void> | void }) {
+  piece, state, colors, run, me, name, personal, onClose, onOpen, onOpenLink, others, people, onCopy,
+}: Common & { piece: Piece; onOpen(id: string): void; onOpenLink(id: string): void; others: { space: Space; has: boolean }[]; people: string[]; onCopy(to: Space): Promise<void> | void }) {
   const [editing, setEditing] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [copying, setCopying] = useState(false);
@@ -123,6 +123,10 @@ export function PiecePanel({
               ))}
             </ul>
           )}
+          <Todos todos={piece.todos ?? []} people={people} name={name} personal={personal}
+            onAdd={(text, to) => act((by) => ({ type: "addTodo", pieceId: piece.id, by, text, to }))}
+            onSet={(todoId, change) => act((by) => ({ type: "setTodo", pieceId: piece.id, todoId, by, ...change }))}
+            onRemove={(todoId) => act((by) => ({ type: "removeTodo", pieceId: piece.id, todoId, by }))} />
           {error && <p className="error" role="alert">{error}</p>}
         </>
       )}
@@ -190,6 +194,64 @@ export function PiecePanel({
         </footer>
       )}
     </aside>
+  );
+}
+
+const OTHER = "\u0000other";
+
+/** Picks a teammate, or takes the name of someone who isn't listed yet. */
+function Assignee({ value, people, label, onChange }: { value: string; people: string[]; label: string; onChange(name: string): void }) {
+  const [typing, setTyping] = useState(false);
+  const [draft, setDraft] = useState("");
+  const names = value && !people.includes(value) ? [value, ...people] : people;
+  const keep = () => {
+    setTyping(false);
+    if (draft.trim()) onChange(draft.trim());
+    setDraft("");
+  };
+  if (typing || !names.length)
+    return (
+      <input autoFocus={typing} aria-label={label} placeholder="Their name" value={draft} maxLength={40} onChange={(e) => setDraft(e.target.value)} onBlur={keep}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); }
+        }} />
+    );
+  return (
+    <select aria-label={label} value={value} onChange={(e) => (e.target.value === OTHER ? setTyping(true) : onChange(e.target.value))}>
+      {!value && <option value="" disabled>Assign to…</option>}
+      {names.map((n) => <option key={n}>{n}</option>)}
+      <option value={OTHER}>Someone else…</option>
+    </select>
+  );
+}
+
+function Todos({ todos, people, name, personal, onAdd, onSet, onRemove }: {
+  todos: Todo[]; people: string[]; name: string; personal: boolean;
+  onAdd(text: string, to: string): Promise<boolean>; onSet(id: string, change: { done?: boolean; to?: string }): void; onRemove(id: string): void;
+}) {
+  const [text, setText] = useState("");
+  const [to, setTo] = useState(name);
+  const done = todos.filter((t) => t.done).length;
+  return (
+    <section className="todos" aria-label="To-do list">
+      <h3>To-do{todos.length > 0 && <small>{done} of {todos.length} done</small>}</h3>
+      {todos.length > 0 && (
+        <ul>
+          {todos.map((t) => (
+            <li key={t.id} className={t.done ? "done" : undefined}>
+              <label><input type="checkbox" checked={t.done} onChange={(e) => onSet(t.id, { done: e.target.checked })} /><span>{t.text}</span></label>
+              <button className="icon" onClick={() => onRemove(t.id)} aria-label={`Remove to-do: ${t.text}`} title="Remove"><Icon name="close" /></button>
+              {!personal && <Assignee value={t.to} people={people} label={`Assigned to, for: ${t.text}`} onChange={(n) => n !== t.to && onSet(t.id, { to: n })} />}
+            </li>
+          ))}
+        </ul>
+      )}
+      <form onSubmit={async (e) => { e.preventDefault(); if (await onAdd(text, personal ? "You" : to)) setText(""); }}>
+        <input aria-label="New to-do" placeholder="Add a to-do" value={text} onChange={(e) => setText(e.target.value)} required maxLength={200} />
+        {!personal && <Assignee value={to} people={people} label="Assign to" onChange={setTo} />}
+        <button className="button" disabled={!text.trim()}>Add</button>
+      </form>
+    </section>
   );
 }
 

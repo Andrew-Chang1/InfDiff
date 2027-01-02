@@ -7,6 +7,7 @@ export const newId = () => crypto.randomUUID().replaceAll("-", "").slice(0, 12);
 
 const DAY = 86_400_000;
 const MAX_AUTO_LINKS = 6;
+export const MAX_TODOS = 50;
 export const THRESHOLDS = { duplicate: 0.7, strong: 0.34, medium: 0.19, weak: 0.09, topic: 0.11 };
 
 export class OpError extends Error {}
@@ -178,6 +179,27 @@ export function computePatch(state: MapState, op: Op): Patch {
           i === p.sources.findIndex((x) => x.sharedBy === by) ? { ...s, note: clip(op.note, 600) } : s,
         );
       return { ...empty(), pieces: [next] };
+    }
+    case "addTodo": {
+      const p = find(op.pieceId);
+      const todos = p.todos ?? [];
+      const text = clip(op.text, 200);
+      const to = clip(op.to, 40);
+      if (!text) throw new OpError("Write what needs doing.");
+      if (!to) throw new OpError("Choose who will do it.");
+      if (todos.length >= MAX_TODOS) throw new OpError(`A piece can have up to ${MAX_TODOS} to-dos. Remove one to make room.`);
+      return { ...empty(), pieces: [{ ...p, todos: [...todos, { id: newId(), text, to, done: false, by, at: Date.now() }] }] };
+    }
+    case "setTodo":
+    case "removeTodo": {
+      const p = find(op.pieceId);
+      const todos = p.todos ?? [];
+      if (!todos.some((t) => t.id === op.todoId)) throw new OpError("That to-do has been removed.");
+      const next =
+        op.type === "removeTodo"
+          ? todos.filter((t) => t.id !== op.todoId)
+          : todos.map((t) => (t.id === op.todoId ? { ...t, done: typeof op.done === "boolean" ? op.done : t.done, to: clip(op.to, 40) || t.to } : t));
+      return { ...empty(), pieces: [{ ...p, todos: next }] };
     }
     case "removePiece": {
       find(op.pieceId);

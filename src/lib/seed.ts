@@ -34,6 +34,14 @@ const ROWS: Row[] = [
   ["c3", C, "Priya", 2, "Rival's answer box quietly rolled back", "The feature was limited to a few customers after complaints about wrong answers.", "Useful evidence for our own answer-box debate."],
 ];
 
+const TODOS: [piece: string, text: string, to: string, done: boolean][] = [
+  ["s5", "Cache the 100 most common searches", "Jun", false],
+  ["s5", "Measure ranking time again afterwards", "Priya", false],
+  ["p4", "Draft a free plan with a usage limit", "Leah", false],
+  ["p4", "List what customers do in their first 14 days", "Maya", true],
+  ["o4", "Cut our checklist to five steps", "Maya", false],
+];
+
 const LINKS: [string, string, Strength, LinkKind, string][] = [
   ["s1", "s2", 3, "Follow-up", "Blending is the fix for the exact-match gap"],
   ["s2", "s5", 2, "Follow-up", "Blended ranking is where the latency goes"],
@@ -80,6 +88,10 @@ export function sampleMap(now = Date.now()): MapState {
     { id: "c1-2", url: null, title: "Workspace giant links your documents for you", site: "Sample newsletter", sharedBy: "Jun", note: "", at: now - 34 * day },
     { id: "c1-3", url: null, title: "Hands-on with the new automatic graph", site: "Sample review", sharedBy: "Leah", note: "Has screenshots of the setup.", at: now - 33 * day },
   );
+  TODOS.forEach(([id, text, to, done], i) => {
+    const p = pieces.find((x) => x.id === `sample-${id}`)!;
+    p.todos = [...(p.todos ?? []), { id: `sample-todo-${i}`, text, to, done, by: p.sources[0].sharedBy, at: p.createdAt }];
+  });
   const links: Link[] = LINKS.map(([x, y, strength, kind, label]) => {
     const a = `sample-${x}`;
     const b = `sample-${y}`;
