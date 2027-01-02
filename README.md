@@ -23,18 +23,20 @@ npx bombadil browser test http://localhost:3000 --headless --time-limit 1m
 
 A space is one mind map. The pills at the bottom switch between them, and the **+** adds another.
 
-- **Team spaces** are shared. Everyone with the password can see them, add to them and delete the ones people made. **Team map** is always there.
-- **Private spaces** have a lock. They are stored only in that browser, so they don't follow people between devices. When someone adds a link, the server opens it to read its title and text, but keeps nothing. **My map** is always there. **This space** in the control panel has links to download a copy and load it elsewhere.
+- **Team spaces** are shared. Everyone with the password can see them, add to them and delete the ones people made. **Team space** is always there.
+- **Private spaces** have a lock. They are stored only in that browser, so they don't follow people between devices. When someone adds a link, the server opens it to read its title and text, but keeps nothing. **My space** is always there. **This space** in the control panel has links to download a copy and load it elsewhere.
 
 **Copy to a space**, on any piece, moves knowledge between them. Copying to a team space opens the share form first, and leaves private notes behind.
 
 ## The screen
 
 - **Left**: search, sharing, topics, which connections are drawn, the overview map, and settings for the space.
-- **Right**: the space's members, then its most recent additions. Pick a member to see only what they added. Opening a piece shows its details here.
+- **Right**: the space's members, then its recent additions and open to-dos. Pick a member to see only theirs. Opening a piece shows its details here.
 - Below 1100 pixels wide, both sides become drawers opened from the top bar.
 
 Each piece has a to-do list in its details, and every to-do is assigned to one person. In a private space they are all yours.
+
+A new piece is filed under a topic only when its words clearly fit one. Otherwise it goes to **Unsorted** and asks. Anything removed can be put back with **Undo** for 12 seconds, in spaces kept in the browser.
 
 There are no accounts, so members are the people who have shared, voted or been given a to-do in a space.
 
@@ -42,11 +44,11 @@ There are no accounts, so members are the people who have shared, voted or been 
 
 A deployed site shows nothing until someone enters the password. Set it in Vercel under **Settings, Environment Variables** as `SECRET_KEY`, then redeploy. Until it is set, the site stays locked. A login lasts 30 days on each device, and changing the password signs everyone out. Never put the password in this repository.
 
-## Turn on the shared team map
+## Turn on shared team spaces
 
 On Vercel, in the project:
 
-1. **Storage**: add an Upstash Redis database and connect it to the project. This sets `KV_REST_API_URL` and `KV_REST_API_TOKEN`. A prefix in front of both names is fine. If the site stays in demo mode, **Settings** in InfDiff lists the database variables it can see.
+1. **Storage**: add an Upstash Redis database and connect it to the project. This sets `KV_REST_API_URL` and `KV_REST_API_TOKEN`. A prefix in front of both names is fine. If the site stays in demo mode, log in and open `/api/map`: `found` lists the database variables it can see, by name only.
 2. Optional: add `ANTHROPIC_API_KEY` so Claude writes summaries, topics and link reasons. Each share makes one billed Claude call. Without it, links come from comparing wording.
 3. Redeploy.
 

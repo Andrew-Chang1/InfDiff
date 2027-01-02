@@ -2,8 +2,8 @@ import { OpError } from "./core";
 import type { MapState, Space } from "./types";
 
 /** These two always exist and can't be renamed or deleted. */
-export const TEAM: Space = { id: "team", name: "Team map", kind: "team", at: 0 };
-export const MINE: Space = { id: "mine", name: "My map", kind: "private", at: 0 };
+export const TEAM: Space = { id: "team", name: "Team space", kind: "team", at: 0 };
+export const MINE: Space = { id: "mine", name: "My space", kind: "private", at: 0 };
 export const isBuiltIn = (id: string) => id === TEAM.id || id === MINE.id;
 export const MAX_SPACES = 20;
 export const MAX_NAME = 32;
@@ -21,6 +21,8 @@ export interface Member {
   name: string;
   /** Pieces they shared, including as an extra source. */
   pieces: Set<string>;
+  /** Pieces where they have something left to do. */
+  todo: Set<string>;
   /** Their latest share or vote; 0 when they haven't done either. */
   last: number;
 }
@@ -30,13 +32,16 @@ export function members({ pieces }: MapState, also: (string | undefined)[] = [])
   const all = new Map<string, Member>();
   const get = (name: string) => {
     let m = all.get(name);
-    if (!m) all.set(name, (m = { name, pieces: new Set(), last: 0 }));
+    if (!m) all.set(name, (m = { name, pieces: new Set(), todo: new Set(), last: 0 }));
     return m;
   };
   for (const n of also) if (n) get(n);
   for (const p of pieces) {
     for (const s of p.sources) get(s.sharedBy).pieces.add(p.id);
-    for (const t of p.todos ?? []) get(t.to);
+    for (const t of p.todos ?? []) {
+      const m = get(t.to);
+      if (!t.done) m.todo.add(p.id);
+    }
     for (const { by, at } of [...p.sources.map((s) => ({ by: s.sharedBy, at: s.at })), ...p.useful]) get(by).last = Math.max(get(by).last, at);
   }
   return [...all.values()].sort((a, b) => b.last - a.last || a.name.localeCompare(b.name));

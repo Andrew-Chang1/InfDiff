@@ -4,6 +4,8 @@ const STOP = new Set(
   ),
 );
 
+export const isFiller = (w: string) => STOP.has(w);
+
 /** Light stemming so "prices", "pricing" and "priced" meet. */
 export function stem(w: string): string {
   let s = w;
@@ -21,6 +23,14 @@ export function words(text: string): string[] {
     (w) => (w.length > 2 || /^(ai|ux|ui|hr|vr|ar)$/.test(w)) && !STOP.has(w) && !/^\d{1,3}$/.test(w),
   );
 }
+
+/** Words so common at work that sharing one says nothing about the subject. */
+const COMMON = new Set(
+  `day week month year quarter hour minute time today date team people person work company business product customer client user change way need thing start first second third two three four five best good great better number case part example group plan report review update list note idea question problem reason result guide tip`
+    .split(" ")
+    .map((w) => stem(w)),
+);
+export const isCommon = (s: string) => COMMON.has(s);
 
 export function termVector(title: string, body: string, limit = 28): Record<string, number> {
   const raw = new Map<string, number>();

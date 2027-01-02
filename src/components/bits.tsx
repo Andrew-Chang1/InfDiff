@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Link, Strength } from "@/lib/types";
 
 const PATHS = {
@@ -24,12 +24,42 @@ export function Icon({ name, filled }: { name: keyof typeof PATHS; filled?: bool
   );
 }
 
+const OTHER = "\u0000other";
+
+/** A dropdown that also takes something that isn't on the list yet. */
+export function Pick({ value, options, label, prompt, other, hint, quiet, max = 40, onChange }: {
+  value: string; options: string[]; label: string; prompt: string; other: string; hint: string; quiet?: boolean; max?: number; onChange(v: string): void;
+}) {
+  const [typing, setTyping] = useState(false);
+  const [draft, setDraft] = useState("");
+  const list = value && !options.includes(value) ? [value, ...options] : options;
+  const keep = () => {
+    setTyping(false);
+    if (draft.trim()) onChange(draft.trim());
+    setDraft("");
+  };
+  if (typing || !list.length)
+    return (
+      <input autoFocus={typing} className="pick-other" aria-label={label} placeholder={hint} value={draft} maxLength={max} onChange={(e) => setDraft(e.target.value)} onBlur={keep}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); }
+        }} />
+    );
+  return (
+    <select className={quiet ? "quiet" : undefined} aria-label={label} title={quiet ? value : undefined} value={value} onChange={(e) => (e.target.value === OTHER ? setTyping(true) : onChange(e.target.value))}>
+      {!value && <option value="" disabled>{prompt}</option>}
+      {list.map((n) => <option key={n}>{n}</option>)}
+      <option value={OTHER}>{other}</option>
+    </select>
+  );
+}
+
 export const STRENGTH_NAME: Record<Strength, string> = { 3: "Strong", 2: "Medium", 1: "Weak" };
 
 export function LinkMark({ link }: { link: Pick<Link, "strength" | "kind"> }) {
   const { strength: s } = link;
   return (
-    <svg className="mark" viewBox="0 0 30 12" width="30" height="12" role="img" aria-label={`${STRENGTH_NAME[s]} link`}>
+    <svg className="mark" viewBox="0 0 30 12" width="30" height="12" role="img" aria-label={`${STRENGTH_NAME[s]} connection`}>
       <line x1="3" x2="27" y1="6" y2="6" strokeLinecap="round" stroke={link.kind === "Opposing view" ? "var(--oppose)" : "currentColor"} strokeWidth={s === 3 ? 4.6 : s === 2 ? 1.6 : 2.2} strokeDasharray={s === 1 ? "0.1 5.9" : undefined} />
     </svg>
   );
@@ -40,6 +70,7 @@ export function Dialog({ title, onClose, children, wide }: { title: string; onCl
   useEffect(() => {
     const d = ref.current!;
     if (!d.open) d.showModal();
+    d.querySelector<HTMLElement>("[data-first]")?.focus(); // showModal would pick the Close button
   }, []);
   return (
     <dialog

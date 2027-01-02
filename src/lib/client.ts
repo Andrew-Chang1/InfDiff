@@ -60,7 +60,7 @@ export const readPage = (url: string) => api<Extracted>("/api/extract", { url })
 export const track = (name: EventName) => void api("/api/event", { name }).catch(() => {});
 
 type Status = "loading" | "ready" | "error";
-type Loaded = { mode: "demo" | "shared"; claude: boolean; stats?: Record<string, number>; space?: string; spaces?: Space[]; found?: string[] } & Partial<MapState>;
+type Loaded = { mode: "demo" | "shared"; claude: boolean; stats?: Record<string, number>; space?: string; spaces?: Space[] } & Partial<MapState>;
 
 const LISTS = { private: "infdiff.private", demo: "infdiff.demo-spaces" };
 const keyOf = (id: string) => (id === TEAM.id ? "infdiff.demo" : id === MINE.id ? "infdiff.mine" : `infdiff.space.${id}`);
@@ -78,7 +78,6 @@ export function useSpaces(active: string) {
   const [claude, setClaude] = useState(false);
   const [stats, setStats] = useState<Record<string, number>>({});
   const [problem, setProblem] = useState("");
-  const [found, setFound] = useState<string[]>([]);
   const now = useRef({ maps, team, own, mode, active, ready: false, writes: 0 });
   now.current.active = active;
 
@@ -118,7 +117,6 @@ export function useSpaces(active: string) {
         now.current.mode = r.mode;
         setMode(r.mode);
         setClaude(r.claude);
-        setFound(r.found ?? []);
         if (r.mode === "shared") {
           setStats(r.stats ?? {});
           // Skip a reading that started before our own change landed.
@@ -260,7 +258,10 @@ export function useSpaces(active: string) {
 
   const replaceDemo = (kind: "sample" | "empty") => save(TEAM.id, kind === "sample" ? sampleMap() : EMPTY);
 
-  return { spaces: [...team, ...own], maps, status, mode, claude, stats, found, problem, apply, share, refresh, replace: save, replaceDemo, addSpace, renameSpace, removeSpace };
+  /** The space as it is right now, and whether only this browser holds it. */
+  const peek = (id: string) => now.current.maps[id];
+
+  return { spaces: [...team, ...own], peek, isLocal, maps, status, mode, claude, stats, problem, apply, share, refresh, replace: save, replaceDemo, addSpace, renameSpace, removeSpace };
 }
 
 const VISIT_GAP = 30 * 60_000;
@@ -333,4 +334,74 @@ export function ago(at: number, now = Date.now()) {
   if (d < 14) return d === 1 ? "yesterday" : `${d} days ago`;
   if (d < 60) return `${Math.round(d / 7)} weeks ago`;
   return `${Math.round(d / 30)} months ago`;
+}
+
+/** Text someone has typed but not saved, kept until it is, so closing a panel by accident doesn't lose it. */
+const drafts = new Map<string, string>();
+export function useDraft(key: string, initial: string) {
+  const [value, setValue] = useState(() => drafts.get(key) ?? initial);
+  const update = (v: string) => {
+    setValue(v);
+    if (v === initial) drafts.delete(key);
+    else drafts.set(key, v);
+  };
+  const clear = () => {
+    setValue(initial);
+    drafts.delete(key);
+  };
+  return [value, update, clear] as const;
+}
+export const forgetDrafts = (prefix: string) => {
+  for (const k of drafts.keys()) if (k.startsWith(prefix)) drafts.delete(k);
+};
+
+/**
+ * Gives whatever is open one step in the browser's history, so Back closes it instead of leaving the page.
+ * `keep` survives a refresh. Nothing starts until `ready`, when `restore` gets what was kept.
+ */
+export function useBack({ on, keep, ready, closeTop, restore }: {
+  on: boolean; keep: string | null; ready: boolean; closeTop(): void; restore(kept: string): void;
+}) {
+  const r = useRef({ on, keep, closeTop, started: false, pushed: false, leaving: false });
+  Object.assign(r.current, { on, keep, closeTop });
+  const sync = useCallback(() => {
+    const s = r.current;
+    if (!s.started || s.leaving) return;
+    const mine = { ...history.state, infdiff: { keep: s.keep } };
+    if (s.on && !s.pushed) {
+      s.pushed = true;
+      history.pushState(mine, "");
+    } else if (s.on && history.state?.infdiff?.keep !== s.keep) history.replaceState(mine, "");
+    else if (!s.on && s.pushed) {
+      s.pushed = false;
+      s.leaving = true;
+      history.back();
+    }
+  }, []);
+  useEffect(() => {
+    if (!ready || r.current.started) return;
+    const was = history.state?.infdiff as { keep: string | null } | undefined;
+    r.current.pushed = !!was;
+    if (was?.keep) restore(was.keep);
+    // Lets the restored state settle before comparing it with the history.
+    const t = setTimeout(() => {
+      r.current.started = true;
+      sync();
+    });
+    return () => clearTimeout(t);
+  }, [ready]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(sync);
+  useEffect(() => {
+    const pop = () => {
+      const s = r.current;
+      if (s.leaving) s.leaving = false;
+      else if (s.pushed) {
+        s.pushed = false;
+        s.closeTop();
+      }
+      setTimeout(sync);
+    };
+    addEventListener("popstate", pop);
+    return () => removeEventListener("popstate", pop);
+  }, [sync]);
 }

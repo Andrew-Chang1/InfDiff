@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { safeNext, wall } from "@/lib/session";
+import { isShared } from "@/lib/store";
 
 export const metadata: Metadata = { title: "Log in to InfDiff" };
 export const dynamic = "force-dynamic";
@@ -16,15 +17,18 @@ export default async function Login({ searchParams }: { searchParams: Promise<Re
     );
   return (
     <main>
-      <form className="center form" method="post" action="/api/login">
+      <form className="center form login" method="post" action="/api/login">
         <h1 className="wordmark">InfDiff</h1>
+        <p className="lead">One map of the links and ideas your team shares. Related ones are connected, with a short reason why.</p>
         <input type="hidden" name="next" value={safeNext(q.next)} />
         <label>
           Password
-          <input type="password" name="password" autoComplete="current-password" autoFocus required aria-describedby={q.wrong ? "wrong" : undefined} />
+          <span id="hint" className="optional">One shared password, not your work login.</span>
+          <input type="password" name="password" autoComplete="current-password" autoFocus required aria-describedby={q.wrong ? "wrong hint" : "hint"} aria-invalid={q.wrong ? true : undefined} />
         </label>
-        {q.wrong && <p id="wrong" className="error" role="alert">That password isn&apos;t right. Try again.</p>}
+        {q.wrong && <p id="wrong" className="error" role="alert">That password isn&apos;t right. Check it with whoever sent you this link.</p>}
         <button className="button primary big">Log in</button>
+        <p className="meta">Don&apos;t have it? Ask whoever sent you this link.{isShared() ? "" : " This is a demo with sample content. What you add is saved in this browser only."}</p>
       </form>
     </main>
   );

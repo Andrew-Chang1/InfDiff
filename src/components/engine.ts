@@ -56,6 +56,25 @@ const CLUSTER_BELOW = 0.34;
 const PIECES_ABOVE = 0.46;
 const FONT = '"Geist Variable", system-ui, sans-serif';
 
+type Box = [left: number, top: number, right: number, bottom: number];
+const SIDES = ["below", "above", "right", "left"] as const;
+type Side = (typeof SIDES)[number];
+interface Title { id: string; lines: string[]; box: Box; side: Side; strong: boolean }
+const LINE = 15;
+
+/** How much of a line from a to b lies inside a box, in pixels. */
+function inside([l, t, r, b]: Box, ax: number, ay: number, bx: number, by: number) {
+  let t0 = 0, t1 = 1;
+  const dx = bx - ax, dy = by - ay;
+  for (const [p, q] of [[-dx, ax - l], [dx, r - ax], [-dy, ay - t], [dy, b - ay]]) {
+    if (p === 0) { if (q < 0) return 0; continue; }
+    if (p < 0) t0 = Math.max(t0, q / p);
+    else t1 = Math.min(t1, q / p);
+    if (t0 >= t1) return 0;
+  }
+  return (t1 - t0) * Math.hypot(dx, dy);
+}
+
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const smooth = (a: number, b: number, v: number) => {
   const t = clamp((v - a) / (b - a), 0, 1);
@@ -63,7 +82,7 @@ const smooth = (a: number, b: number, v: number) => {
 };
 /** Full strength for a fortnight, then a slow fade that never fully hides a piece. */
 export const ageOpacity = (at: number, now = Date.now()) =>
-  0.38 + 0.62 * Math.exp(-Math.max(0, (now - at) / 86_400_000 - 14) / 60);
+  0.6 + 0.4 * Math.exp(-Math.max(0, (now - at) / 86_400_000 - 14) / 60);
 
 export class MapEngine {
   nodes: Node[] = [];
@@ -91,7 +110,9 @@ export class MapEngine {
   private pointers = new Map<number, { x: number; y: number }>();
   private press: { x: number; y: number; hit: Hit; moved: boolean; node?: Node; t: number } | null = null;
   private hover: Hit = null;
-  private boxes = new Map<string, [number, number, number, number]>();
+  private boxes = new Map<string, Box>();
+  private sides = new Map<string, Side>(); // where each title last sat, so they don't hop while zooming
+  private wraps = new Map<string, { lines: string[]; w: number; cut: boolean }>();
   private stop = new AbortController();
 
   constructor(
@@ -118,7 +139,10 @@ export class MapEngine {
     this.stop.signal.addEventListener("abort", () => ro.disconnect());
     this.readTheme();
     this.resize();
-    document.fonts?.ready.then(() => (this.dirty = true));
+    document.fonts?.ready.then(() => {
+      this.wraps.clear();
+      this.dirty = true;
+    });
     this.raf = requestAnimationFrame(this.frame);
   }
 
@@ -162,6 +186,7 @@ export class MapEngine {
     this.nodes = [];
     this.edges = [];
     this.clusters = [];
+    this.sides.clear();
     this.ready = false;
   }
 
@@ -643,20 +668,42 @@ export class MapEngine {
 
     ctx.lineCap = "round";
     if (detail > 0.02) {
-      for (const e of this.edges) {
-        if (!this.edgeShown(e)) continue;
-        const { link: l, source: a, target: b } = e;
-        const lit = l.id === selectedLink || l.id === hoverLink || (!!selected && (l.a === selected || l.b === selected)) || (!!focus && focus.has(l.a) && focus.has(l.b));
-        const dim = near.size > 0 && !lit;
-        ctx.globalAlpha = detail * (dim ? 0.13 : lit ? 1 : l.strength === 3 ? 0.62 : 0.5);
-        ctx.strokeStyle = l.kind === "Opposing view" ? theme.oppose : lit ? theme.ink : theme.mid;
-        const s = clamp(k, 0.75, 1.5);
-        ctx.lineWidth = (l.strength === 3 ? 4.6 : l.strength === 2 ? 1.5 : 2) * s;
-        ctx.setLineDash(l.strength === 1 ? [0.1, 6.5 * s] : []);
+      const isLit = (l: Link) =>
+        l.id === selectedLink || l.id === hoverLink || (!!selected && (l.a === selected || l.b === selected)) || (!!focus && focus.has(l.a) && focus.has(l.b));
+      const titles = this.placeTitles(near, hovered, isLit);
+      const drawEdges = (strength: number) => {
+        for (const e of this.edges) {
+          if (!this.edgeShown(e)) continue;
+          const { link: l, source: a, target: b } = e;
+          const lit = isLit(l);
+          const dim = near.size > 0 && !lit;
+          ctx.globalAlpha = strength * detail * (dim ? 0.13 : lit ? 1 : l.strength === 3 ? 0.62 : 0.5);
+          ctx.strokeStyle = l.kind === "Opposing view" ? theme.oppose : lit ? theme.ink : theme.mid;
+          const s = clamp(k, 0.75, 1.5);
+          ctx.lineWidth = (l.strength === 3 ? 4.6 : l.strength === 2 ? 1.5 : 2) * s;
+          ctx.setLineDash(l.strength === 1 ? [0.1, 6.5 * s] : []);
+          ctx.beginPath();
+          ctx.moveTo(a.x * k + ox, a.y * k + oy);
+          ctx.lineTo(b.x * k + ox, b.y * k + oy);
+          ctx.stroke();
+        }
+      };
+      // Lines stay whole but turn faint behind a title, so both can be followed.
+      const clipTo = (outside: boolean) => {
         ctx.beginPath();
-        ctx.moveTo(a.x * k + ox, a.y * k + oy);
-        ctx.lineTo(b.x * k + ox, b.y * k + oy);
-        ctx.stroke();
+        if (outside) ctx.rect(0, 0, this.w, this.h);
+        for (const { box: [l, t, r, b] } of titles) ctx.rect(l, t, r - l, b - t);
+        ctx.clip("evenodd");
+      };
+      ctx.save();
+      clipTo(true);
+      drawEdges(1);
+      ctx.restore();
+      if (titles.length) {
+        ctx.save();
+        clipTo(false);
+        drawEdges(0.35);
+        ctx.restore();
       }
       ctx.setLineDash([]);
 
@@ -719,7 +766,7 @@ export class MapEngine {
           ctx.stroke();
         }
       }
-      this.drawLabels(detail, near, hovered);
+      this.drawTitles(detail, titles);
     } else this.boxes.clear();
 
     if (detail < 0.98) this.drawClusters(1 - detail);
@@ -744,53 +791,107 @@ export class MapEngine {
     return out;
   }
 
-  private drawLabels(alpha: number, near: Set<string>, hovered: string | null) {
-    const { ctx, theme } = this;
+  private titleLines(text: string, max: number, limit: number, strong: boolean) {
+    const key = `${max}|${limit}|${strong}|${text}`;
+    let got = this.wraps.get(key);
+    if (!got) {
+      if (this.wraps.size > 4000) this.wraps.clear();
+      this.ctx.font = `${strong ? 650 : 500} 12.5px ${FONT}`;
+      const lines = this.wrap(text, max, limit);
+      got = { lines, w: Math.max(...lines.map((l) => this.ctx.measureText(l).width)), cut: lines.at(-1)!.endsWith("…") };
+      this.wraps.set(key, got);
+    }
+    return got;
+  }
+
+  /** Finds each title a clear spot on one of four sides of its piece, most important pieces first. */
+  private placeTitles(near: Set<string>, hovered: string | null, isLit: (l: Link) => boolean): Title[] {
     const { x: ox, y: oy, k } = this.cam;
     const { selected, fresh } = this.view;
     this.boxes.clear();
     const rank = (n: Node) =>
       (n.id === selected ? 1000 : 0) + (n.id === hovered ? 900 : 0) + (near.has(n.id) ? 400 : 0) +
       (fresh.has(n.id) ? 60 : 0) + n.degree * 3 + n.piece.useful.length;
-    const taken: [number, number, number, number][] = this.nodes.map((n) => {
-      const r = n.r * Math.max(k, 0.8);
-      return [n.x * k + ox - r, n.y * k + oy - r, n.x * k + ox + r, n.y * k + oy + r];
-    });
-    for (const c of this.clusters) {
+    const seen = this.nodes
+      .map((n) => ({ n, x: n.x * k + ox, y: n.y * k + oy, r: n.r * Math.max(k, 0.8) }))
+      .filter(({ x, y }) => x > -60 && y > -40 && x < this.w + 60 && y < this.h + 10);
+    const lines = this.edges
+      .filter((e) => this.edgeShown(e))
+      .map((e) => ({
+        at: [e.source.x * k + ox, e.source.y * k + oy, e.target.x * k + ox, e.target.y * k + oy] as const,
+        cost: isLit(e.link) || e.link.kind === "Opposing view" ? 3 : 1,
+      }));
+    const taken: Box[] = this.clusters.map((c) => {
       const { x, y } = this.nameSpot(c);
-      taken.push([x - c.topic.length * 5, y - 20, x + c.topic.length * 5, y]);
+      return [x - c.topic.length * 5, y - 20, x + c.topic.length * 5, y];
+    });
+    const overlaps = (a: Box, b: Box) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
+    const out: Title[] = [];
+    for (const spot of seen.sort((a, b) => rank(b.n) - rank(a.n))) {
+      const { n, x, y, r } = spot;
+      const strong = n.id === selected || n.id === hovered;
+      if (near.size && !near.has(n.id) && !strong) continue; // too faint to read beside what's picked out
+      const rim = r + 7;
+      const boxOn = (side: Side, w: number, h: number): Box => {
+        if (side === "right") return [x + rim - 3, y - h / 2, x + rim + w + 3, y + h / 2];
+        if (side === "left") return [x - rim - w - 3, y - h / 2, x - rim + 3, y + h / 2];
+        const mid = x > 0 && x < this.w ? clamp(x, w / 2 + 6, Math.max(w / 2 + 6, this.w - w / 2 - 6)) : x;
+        const top = side === "below" ? y + rim - 1 : y - rim - h + 1;
+        return [mid - w / 2 - 3, top, mid + w / 2 + 3, top + h];
+      };
+      let best: Title | null = null;
+      const limit = strong ? 6 : 3;
+      // Prefer the usual width and clear space all round, then try harder. Retries never shorten a title.
+      for (const gap of [8, 3]) {
+        for (const width of [138, 105, 180]) {
+          const t = this.titleLines(n.piece.title, width, limit, strong);
+          if (t.cut && width !== 138) continue;
+          let low = Infinity;
+          SIDES.forEach((side, i) => {
+            const box = boxOn(side, t.w, t.lines.length * LINE + 2);
+            if (x > 0 && x < this.w && (box[0] < 2 || box[2] > this.w - 2)) return;
+            if (taken.some((b) => overlaps(box, b))) return;
+            if (seen.some((o) => o.n !== n && overlaps(box, [o.x - o.r - gap, o.y - o.r - gap, o.x + o.r + gap, o.y + o.r + gap]))) return;
+            const crossed = lines.reduce((sum, l) => sum + inside(box, ...l.at) * l.cost, 0);
+            const score = i + crossed * 0.3 - (this.sides.get(n.id) === side ? 4 : 0);
+            if (score < low) {
+              low = score;
+              best = { id: n.id, lines: t.lines, box, side, strong };
+            }
+          });
+          if (best) break;
+        }
+        if (best) break;
+      }
+      if (!best && strong) {
+        const t = this.titleLines(n.piece.title, 138, limit, true);
+        best = { id: n.id, lines: t.lines, box: boxOn("below", t.w, t.lines.length * LINE + 2), side: "below", strong };
+      }
+      if (!best) continue;
+      const done: Title = best;
+      out.push(done);
+      taken.push(done.box);
+      this.boxes.set(n.id, done.box);
+      this.sides.set(n.id, done.side);
     }
-    ctx.textAlign = "center";
+    return out;
+  }
+
+  private drawTitles(alpha: number, titles: Title[]) {
+    const { ctx, theme } = this;
     ctx.textBaseline = "top";
     ctx.lineJoin = "round";
-    for (const n of [...this.nodes].sort((a, b) => rank(b) - rank(a))) {
-      let x = n.x * k + ox;
-      const rim = n.r * Math.max(k, 0.8) + 7;
-      let y = n.y * k + oy + rim;
-      if (x < -60 || y < -40 || x > this.w + 60 || y > this.h + 10) continue;
-      const strong = n.id === selected || n.id === hovered;
+    ctx.globalAlpha = alpha;
+    ctx.strokeStyle = theme.paper;
+    ctx.lineWidth = 4;
+    ctx.fillStyle = theme.ink;
+    for (const { lines, box, side, strong } of titles) {
       ctx.font = `${strong ? 650 : 500} 12.5px ${FONT}`;
-      const lines = this.wrap(n.piece.title, 138, strong ? 4 : 2);
-      const w = Math.max(...lines.map((l) => ctx.measureText(l).width));
-      if (x > 0 && x < this.w) x = clamp(x, w / 2 + 6, Math.max(w / 2 + 6, this.w - w / 2 - 6)); // keep names on screen
-      const boxAt = (top: number): [number, number, number, number] => [x - w / 2 - 3, top - 1, x + w / 2 + 3, top + lines.length * 15 + 1];
-      const clashes = (b: number[]) => taken.some((t) => b[0] < t[2] && b[2] > t[0] && b[1] < t[3] && b[3] > t[1]);
-      let box = boxAt(y);
-      if (!strong && clashes(box)) {
-        // No room below: try above, else leave it for a closer zoom.
-        y = n.y * k + oy - rim - lines.length * 15;
-        box = boxAt(y);
-        if (clashes(box)) continue;
-      }
-      taken.push(box);
-      this.boxes.set(n.id, box);
-      ctx.globalAlpha = alpha * (near.size && !near.has(n.id) && !strong ? 0.25 : 1);
-      ctx.strokeStyle = theme.paper;
-      ctx.lineWidth = 4;
-      ctx.fillStyle = theme.ink;
+      ctx.textAlign = side === "right" ? "left" : side === "left" ? "right" : "center";
+      const x = side === "right" ? box[0] + 3 : side === "left" ? box[2] - 3 : (box[0] + box[2]) / 2;
       lines.forEach((l, i) => {
-        ctx.strokeText(l, x, y + i * 15);
-        ctx.fillText(l, x, y + i * 15);
+        ctx.strokeText(l, x, box[1] + 1 + i * LINE);
+        ctx.fillText(l, x, box[1] + 1 + i * LINE);
       });
     }
   }
@@ -882,6 +983,7 @@ export class MapEngine {
       ctx.arc(n.x * m.k + m.x, n.y * m.k + m.y, n.id === this.view.selected ? 4 : 2.3, 0, 7);
       ctx.fill();
     }
+    if (!this.nodes.length) return;
     const { x, y, k } = this.cam;
     ctx.strokeStyle = this.theme.ink;
     ctx.lineWidth = 1.5;

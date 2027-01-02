@@ -1,9 +1,10 @@
 "use client";
-import { useMemo, useState, type FormEvent } from "react";
-import { ago } from "@/lib/client";
-import { linkId } from "@/lib/core";
+import { useMemo, useRef, useState, type FormEvent } from "react";
+import { ago, useDraft } from "@/lib/client";
+import { linkId, UNSORTED } from "@/lib/core";
+import { search } from "@/lib/search";
 import { LINK_KINDS, type Link, type LinkKind, type MapState, type Op, type Piece, type Space, type Strength, type Todo } from "@/lib/types";
-import { Icon, LinkMark, STRENGTH_NAME } from "./bits";
+import { Icon, LinkMark, Pick, STRENGTH_NAME } from "./bits";
 
 export type Run = (op: Exclude<Op, { type: "add" }>) => Promise<unknown>;
 /** Resolves a name first, asking for one if needed. */
@@ -20,29 +21,9 @@ interface Common {
   personal: boolean;
 }
 
-export function matchPieces(pieces: Piece[], q: string): Piece[] {
-  const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
-  if (!terms.length) return [];
-  return pieces
-    .map((p) => {
-      const title = p.title.toLowerCase();
-      const rest = `${p.topic} ${p.summary} ${p.sources.map((s) => `${s.title} ${s.site} ${s.sharedBy} ${s.note}`).join(" ")}`.toLowerCase();
-      let score = 0;
-      for (const t of terms) {
-        if (title.includes(t)) score += title.startsWith(t) || title.includes(` ${t}`) ? 4 : 2;
-        else if (rest.includes(t)) score += 1;
-        else return { p, score: 0 };
-      }
-      return { p, score };
-    })
-    .filter((x) => x.score)
-    .sort((a, b) => b.score - a.score || b.p.createdAt - a.p.createdAt)
-    .map((x) => x.p);
-}
-
 export function PiecePanel({
-  piece, state, colors, run, me, name, personal, onClose, onOpen, onOpenLink, others, people, onCopy,
-}: Common & { piece: Piece; onOpen(id: string): void; onOpenLink(id: string): void; others: { space: Space; has: boolean }[]; people: string[]; onCopy(to: Space): Promise<void> | void }) {
+  piece, state, colors, run, me, name, personal, onClose, onOpen, onOpenLink, others, people, justAdded, onCopy,
+}: Common & { piece: Piece; onOpen(id: string): void; onOpenLink(id: string): void; others: { space: Space; has: boolean }[]; people: string[]; justAdded: boolean; onCopy(to: Space): Promise<void> | void }) {
   const [editing, setEditing] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [copying, setCopying] = useState(false);
@@ -58,6 +39,7 @@ export function PiecePanel({
   const voted = piece.useful.some((u) => u.by === name);
   const mine = piece.sources[0]?.sharedBy === name;
   const main = piece.sources[0];
+  const openTodos = (piece.todos ?? []).filter((t) => !t.done).length;
 
   const act = async (make: (by: string) => Parameters<Run>[0]) => {
     setError("");
@@ -80,11 +62,17 @@ export function PiecePanel({
       </div>
       {editing ? (
         <EditPiece piece={piece} personal={personal} topics={[...colors.keys()]} name={name} onCancel={() => setEditing(false)}
-          onSave={async (v) => (await act((by) => ({ type: "editPiece", pieceId: piece.id, by, ...v }))) && setEditing(false)} />
+          onSave={async (v) => {
+            const ok = await act((by) => ({ type: "editPiece", pieceId: piece.id, by, ...v }));
+            if (ok) setEditing(false);
+            return ok;
+          }} />
       ) : (
         <>
-          <h2>{piece.title}</h2>
+          <h2 tabIndex={-1}>{piece.title}</h2>
           <p className="meta">{personal ? "Added" : `Shared by ${main.sharedBy},`} {ago(piece.createdAt)}</p>
+          {openTodos > 0 && <button className="text to-todos" onClick={() => document.getElementById("todos")?.scrollIntoView({ block: "start" })}>{openTodos} open to-{openTodos === 1 ? "do" : "dos"}</button>}
+          <Filing topic={piece.topic} options={[...colors.keys()]} fresh={justAdded} onPick={(topic) => act((by) => ({ type: "editPiece", pieceId: piece.id, by, topic }))} />
           {main.url && (
             <a className="button primary open" href={main.url} target="_blank" rel="noopener noreferrer">Read on {main.site || "the web"}</a>
           )}
@@ -123,7 +111,7 @@ export function PiecePanel({
               ))}
             </ul>
           )}
-          <Todos todos={piece.todos ?? []} people={people} name={name} personal={personal}
+          <Todos id={piece.id} todos={piece.todos ?? []} people={people} name={name} personal={personal}
             onAdd={(text, to) => act((by) => ({ type: "addTodo", pieceId: piece.id, by, text, to }))}
             onSet={(todoId, change) => act((by) => ({ type: "setTodo", pieceId: piece.id, todoId, by, ...change }))}
             onRemove={(todoId) => act((by) => ({ type: "removeTodo", pieceId: piece.id, todoId, by }))} />
@@ -159,7 +147,7 @@ export function PiecePanel({
         <ul className="list">
           {linked.map(({ link, other }) => (
             <li key={link.id} className="linked">
-              <button className="why" onClick={() => onOpenLink(link.id)} aria-label={`Edit link: ${link.label}`}>
+              <button className="why" onClick={() => onOpenLink(link.id)} aria-label={`Edit connection: ${link.label}`}>
                 <LinkMark link={link} />
                 <span>{link.label}</span>
               </button>
@@ -197,58 +185,52 @@ export function PiecePanel({
   );
 }
 
-const OTHER = "\u0000other";
-
-/** Picks a teammate, or takes the name of someone who isn't listed yet. */
-function Assignee({ value, people, label, onChange }: { value: string; people: string[]; label: string; onChange(name: string): void }) {
-  const [typing, setTyping] = useState(false);
-  const [draft, setDraft] = useState("");
-  const names = value && !people.includes(value) ? [value, ...people] : people;
-  const keep = () => {
-    setTyping(false);
-    if (draft.trim()) onChange(draft.trim());
-    setDraft("");
-  };
-  if (typing || !names.length)
-    return (
-      <input autoFocus={typing} aria-label={label} placeholder="Their name" value={draft} maxLength={40} onChange={(e) => setDraft(e.target.value)} onBlur={keep}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); }
-        }} />
-    );
+/** Says where a new piece was filed, and lets people put that right. */
+function Filing({ topic, options, fresh, onPick }: { topic: string; options: string[]; fresh: boolean; onPick(t: string): void }) {
+  const unsure = topic === UNSORTED;
+  const [picking, setPicking] = useState(false);
+  if (!unsure && !fresh) return null;
   return (
-    <select aria-label={label} value={value} onChange={(e) => (e.target.value === OTHER ? setTyping(true) : onChange(e.target.value))}>
-      {!value && <option value="" disabled>Assign to…</option>}
-      {names.map((n) => <option key={n}>{n}</option>)}
-      <option value={OTHER}>Someone else…</option>
-    </select>
+    <div className="filing">
+      {unsure || picking ? (
+        <>
+          <p>{unsure ? "We couldn't tell which topic this belongs to." : "Which topic fits better?"}</p>
+          <Pick value="" options={options.filter((t) => t !== UNSORTED && t !== topic)} label="Topic" prompt="Choose a topic…" other="New topic…" hint="Name a new topic" onChange={(t) => { setPicking(false); onPick(t); }} />
+        </>
+      ) : (
+        <p>Filed under <b>{topic}</b>. <button className="text" onClick={() => setPicking(true)}>Change</button></p>
+      )}
+    </div>
   );
 }
 
-function Todos({ todos, people, name, personal, onAdd, onSet, onRemove }: {
-  todos: Todo[]; people: string[]; name: string; personal: boolean;
-  onAdd(text: string, to: string): Promise<boolean>; onSet(id: string, change: { done?: boolean; to?: string }): void; onRemove(id: string): void;
+const WHO = { prompt: "Assign to…", other: "Someone else…", hint: "Their name" };
+
+function Todos({ id, todos, people, name, personal, onAdd, onSet, onRemove }: {
+  id: string; todos: Todo[]; people: string[]; name: string; personal: boolean;
+  onAdd(text: string, to: string): Promise<boolean>; onSet(id: string, change: { done?: boolean; to?: string }): void; onRemove(id: string): Promise<boolean>;
 }) {
-  const [text, setText] = useState("");
+  const [text, setText, clearText] = useDraft(`todo:${id}`, "");
   const [to, setTo] = useState(name);
+  const head = useRef<HTMLHeadingElement>(null);
   const done = todos.filter((t) => t.done).length;
   return (
     <section className="todos" aria-label="To-do list">
-      <h3>To-do{todos.length > 0 && <small>{done} of {todos.length} done</small>}</h3>
+      <h3 id="todos" ref={head} tabIndex={-1}>To-do{todos.length > 0 && <small>{done} of {todos.length} done</small>}</h3>
       {todos.length > 0 && (
         <ul>
           {todos.map((t) => (
             <li key={t.id} className={t.done ? "done" : undefined}>
               <label><input type="checkbox" checked={t.done} onChange={(e) => onSet(t.id, { done: e.target.checked })} /><span>{t.text}</span></label>
-              <button className="icon" onClick={() => onRemove(t.id)} aria-label={`Remove to-do: ${t.text}`} title="Remove"><Icon name="close" /></button>
-              {!personal && <Assignee value={t.to} people={people} label={`Assigned to, for: ${t.text}`} onChange={(n) => n !== t.to && onSet(t.id, { to: n })} />}
+              {!personal && (t.done ? <small>{t.to}</small> : <Pick quiet value={t.to} options={people} label={`Assigned to, for: ${t.text}`} {...WHO} onChange={(n) => n !== t.to && onSet(t.id, { to: n })} />)}
+              <button className="icon" onClick={async () => { if (await onRemove(t.id)) head.current?.focus({ preventScroll: true }); }} aria-label={`Remove to-do: ${t.text}`} title="Remove"><Icon name="close" /></button>
             </li>
           ))}
         </ul>
       )}
-      <form onSubmit={async (e) => { e.preventDefault(); if (await onAdd(text, personal ? "You" : to)) setText(""); }}>
+      <form onSubmit={async (e) => { e.preventDefault(); if (await onAdd(text, personal ? "You" : to)) clearText(); }}>
         <input aria-label="New to-do" placeholder="Add a to-do" value={text} onChange={(e) => setText(e.target.value)} required maxLength={200} />
-        {!personal && <Assignee value={to} people={people} label="Assign to" onChange={setTo} />}
+        {!personal && <Pick value={to} options={people} label="Assign to" {...WHO} onChange={setTo} />}
         <button className="button" disabled={!text.trim()}>Add</button>
       </form>
     </section>
@@ -257,21 +239,22 @@ function Todos({ todos, people, name, personal, onAdd, onSet, onRemove }: {
 
 function EditPiece({ piece, personal, topics, name, onSave, onCancel }: {
   piece: Piece; personal: boolean; topics: string[]; name: string; onCancel(): void;
-  onSave(v: { title: string; topic: string; note?: string }): void;
+  onSave(v: { title: string; topic: string; note?: string }): Promise<boolean>;
 }) {
   const own = piece.sources.find((s) => s.sharedBy === name);
-  const [title, setTitle] = useState(piece.title);
-  const [topic, setTopic] = useState(piece.topic);
-  const [note, setNote] = useState(own?.note ?? "");
+  const [title, setTitle, clearTitle] = useDraft(`edit:${piece.id}:title`, piece.title);
+  const [topic, setTopic, clearTopic] = useDraft(`edit:${piece.id}:topic`, piece.topic);
+  const [note, setNote, clearNote] = useDraft(`edit:${piece.id}:note`, own?.note ?? "");
+  const clear = () => { clearTitle(); clearTopic(); clearNote(); };
   return (
-    <form className="form" onSubmit={(e) => { e.preventDefault(); onSave({ title, topic, ...(own ? { note } : {}) }); }}>
-      <label>Title<textarea rows={2} value={title} onChange={(e) => setTitle(e.target.value)} required maxLength={240} /></label>
+    <form className="form" onSubmit={async (e) => { e.preventDefault(); if (await onSave({ title, topic, ...(own ? { note } : {}) })) clear(); }}>
+      <label>Title<textarea autoFocus rows={2} value={title} onChange={(e) => setTitle(e.target.value)} required maxLength={240} /></label>
       <label>Topic<input list="topics" value={topic} onChange={(e) => setTopic(e.target.value)} required maxLength={40} /></label>
       <datalist id="topics">{topics.map((t) => <option key={t} value={t} />)}</datalist>
       {own && <label>{personal ? "My note" : "Why this matters"}<textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} maxLength={600} /></label>}
       <div className="row">
         <button className="button primary">Save</button>
-        <button type="button" className="button" onClick={onCancel}>Cancel</button>
+        <button type="button" className="button" onClick={() => { clear(); onCancel(); }}>Cancel</button>
       </div>
     </form>
   );
@@ -310,7 +293,7 @@ function Connect({ piece, state, onSave, onCancel }: { piece: Piece; state: MapS
   const [label, setLabel] = useState("");
   const have = new Set(state.links.map((l) => l.id));
   const free = state.pieces.filter((p) => p.id !== piece.id && !have.has(linkId(p.id, piece.id)));
-  const found = q ? matchPieces(free, q) : [...free].reverse();
+  const found = q ? Object.values(search(free, q)).flat().map((f) => f.piece) : [...free].reverse();
   if (!to)
     return (
       <div className="form">
@@ -349,18 +332,18 @@ export function LinkPanel({ link, state, colors, run, me, onClose, onOpen }: Com
     if (!by) return;
     try {
       await run({ type: "setLink", a: link.a, b: link.b, by, strength, kind, label });
-      setNote("Link updated.");
+      setNote("Connection saved.");
     } catch (err) {
       setNote((err as Error).message);
     }
   };
   return (
-    <aside className="panel" aria-label="Link details">
+    <aside className="panel" aria-label="Connection details">
       <div className="panel-top">
         <span className="topic">{link.kind}</span>
         <button className="icon" onClick={onClose} aria-label="Close details"><Icon name="close" /></button>
       </div>
-      <h2>{link.label}</h2>
+      <h2 tabIndex={-1}>{link.label}</h2>
       <p className="meta">
         {link.by === "auto" ? "Connected automatically" : `Connected by ${link.by}`}
         {link.editedBy ? `, adjusted by ${link.editedBy}` : ""}
@@ -373,12 +356,12 @@ export function LinkPanel({ link, state, colors, run, me, onClose, onOpen }: Com
         ))}
       </ul>
       <form className="form" onSubmit={submit}>
-        <h3>Adjust this link</h3>
+        <h3>Adjust this connection</h3>
         <label>Why they connect<input value={label} onChange={(e) => setLabel(e.target.value)} required maxLength={140} /></label>
         <KindPicker value={kind} onChange={setKind} />
         <StrengthPicker value={strength} onChange={setStrength} />
         <div className="row">
-          <button className="button primary" disabled={!changed}>Save link</button>
+          <button className="button primary" disabled={!changed}>Save</button>
           <button type="button" className="text danger" onClick={async () => {
             const by = await me();
             if (!by) return;
@@ -388,7 +371,7 @@ export function LinkPanel({ link, state, colors, run, me, onClose, onOpen }: Com
             } catch (err) {
               setNote((err as Error).message);
             }
-          }}>Remove link</button>
+          }}>Remove connection</button>
         </div>
         {note && <p className="meta" role="status">{note}</p>}
       </form>

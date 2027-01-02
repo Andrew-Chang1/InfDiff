@@ -1,53 +1,58 @@
 "use client";
-import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ago } from "@/lib/client";
 import { readCopy } from "@/lib/copies";
+import { search } from "@/lib/search";
 import type { Member } from "@/lib/spaces";
 import { isBuiltIn, MAX_NAME } from "@/lib/spaces";
-import type { MapState, Piece, Space } from "@/lib/types";
+import type { MapState, Piece, Space, Todo } from "@/lib/types";
 import { Dialog, Icon, LinkMark } from "./bits";
 import type { Lines } from "./engine";
-import { matchPieces } from "./Panels";
 
 /* ----- search ----- */
 
 export function Search({ pieces, colors, personal, box, onPick }: {
-  pieces: Piece[]; colors: Map<string, string>; personal: boolean; box: RefObject<HTMLInputElement | null>; onPick(id: string): void;
+  pieces: Piece[]; colors: Map<string, string>; personal: boolean; box: RefObject<HTMLInputElement | null>; onPick(id: string, at?: "todo"): void;
 }) {
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);
   const [active, setActive] = useState(false);
-  const results = useMemo(() => matchPieces(pieces, query).slice(0, 8), [pieces, query]);
+  const { results, sure } = useMemo(() => {
+    const { all, some } = search(pieces, query);
+    return { results: [...all, ...some].slice(0, 8), sure: all.length };
+  }, [pieces, query]);
   const show = active && query.trim().length > 0;
-  const pick = (id: string) => {
+  const pick = (i: number) => {
     setQuery("");
     setActive(false);
-    box.current?.blur();
-    onPick(id);
+    onPick(results[i].piece.id, results[i].todo ? "todo" : undefined);
   };
   return (
     <div className="search">
       <Icon name="search" />
       <input ref={box} type="search" value={query} placeholder="Search this space" aria-label="Search this space" role="combobox"
-        aria-expanded={show} aria-controls="results" aria-activedescendant={show && results[cursor] ? `r-${results[cursor].id}` : undefined}
+        aria-expanded={show} aria-controls="results" aria-activedescendant={show && results[cursor] ? `r-${results[cursor].piece.id}` : undefined}
         onFocus={() => setActive(true)} onBlur={() => setTimeout(() => setActive(false), 150)}
         onChange={(e) => { setQuery(e.target.value); setCursor(0); setActive(true); }}
         onKeyDown={(e) => {
           if (e.key === "ArrowDown" || e.key === "ArrowUp") {
             e.preventDefault();
             setCursor((c) => Math.max(0, Math.min(results.length - 1, c + (e.key === "ArrowDown" ? 1 : -1))));
-          } else if (e.key === "Enter" && results[cursor]) pick(results[cursor].id);
-          else if (e.key === "Escape") { setQuery(""); box.current?.blur(); }
+          } else if (e.key === "Enter" && results[cursor]) pick(cursor);
+          else if (e.key === "Escape") { e.stopPropagation(); if (query) setQuery(""); else box.current?.blur(); }
         }} />
       {show && (
         <ul id="results" role="listbox">
-          {results.map((p, i) => (
-            <li key={p.id} id={`r-${p.id}`} role="option" aria-selected={i === cursor} onPointerDown={(e) => { e.preventDefault(); pick(p.id); }}>
-              <i style={{ background: colors.get(p.topic) }} />
-              <span>{p.title}<small>{p.topic}{personal ? "" : `, shared by ${p.sources[0].sharedBy}`}</small></span>
-            </li>
+          {results.map(({ piece: p, why }, i) => (
+            <Fragment key={p.id}>
+              {i === sure && <li className="divider" role="presentation">Matches some of your words</li>}
+              <li id={`r-${p.id}`} role="option" aria-selected={i === cursor} onPointerDown={(e) => { e.preventDefault(); pick(i); }}>
+                <i style={{ background: colors.get(p.topic) }} />
+                <span>{p.title}<small>{why ?? `${p.topic}${personal ? "" : `, shared by ${p.sources[0].sharedBy}`}`}</small></span>
+              </li>
+            </Fragment>
           ))}
-          {!results.length && <li className="meta">Nothing here matches “{query}”.</li>}
+          {!results.length && <li className="meta">Nothing here matches “{query}”. Try one word{personal ? "" : ", or a teammate's name"}.</li>}
         </ul>
       )}
     </div>
@@ -67,12 +72,12 @@ function Area({ title, children }: { title: string; children: ReactNode }) {
 
 export interface Topic { topic: string; color: string; count: number; fresh: number }
 
-export function Topics({ topics, follows, onJump, onFollow }: {
-  topics: Topic[]; follows: string[]; onJump(t: string): void; onFollow: ((t: string) => void) | null;
+export function Topics({ ready, topics, follows, onJump, onFollow }: {
+  ready: boolean; topics: Topic[]; follows: string[]; onJump(t: string): void; onFollow: ((t: string) => void) | null;
 }) {
   return (
     <Area title="Topics">
-      {!topics.length && <p className="meta">Topics appear as pieces are added.</p>}
+      {ready && !topics.length && <p className="meta">Topics appear as pieces are added.</p>}
       <nav className="topics" aria-label="Topics">
         {topics.map((t) => (
           <div key={t.topic}>
@@ -153,7 +158,7 @@ export function SpaceArea({ space, state, demo, onReplace, onRename, onRemove }:
         {personal
           ? "Only you can see it. It's saved in this browser, so clearing the browser's data deletes it."
           : demo
-            ? "Demo: saved only in this browser. Teammates won't see it until a shared database is connected."
+            ? "Saved in this browser only. Teammates won't see it."
             : "Everyone with the password can see it and add to it."}
       </p>
       {personal && <Copies space={space} state={state} onReplace={onReplace} />}
@@ -195,7 +200,6 @@ function Copies({ space, state, onReplace }: { space: Space; state: MapState; on
   const use = (m: MapState) => {
     try {
       onReplace(m);
-      setMessage(`Loaded ${m.pieces.length} ${m.pieces.length === 1 ? "piece" : "pieces"}.`);
     } catch (e) {
       setMessage((e as Error).message);
     }
@@ -230,7 +234,7 @@ function Copies({ space, state, onReplace }: { space: Space; state: MapState; on
           setMessage((err as Error).message);
         }
       }} />
-      {message && <p className="meta" role="status">{message}</p>}
+      {message && <p className="error" role="alert">{message}</p>}
     </>
   );
 }
@@ -264,7 +268,7 @@ export function Dock({ spaces, active, fresh, onGo, onAdd }: {
   );
 }
 
-export function SpaceDialog({ onCreate, onClose }: { onCreate(name: string, kind: Space["kind"]): Promise<void>; onClose(): void }) {
+export function SpaceDialog({ demo, onCreate, onClose }: { demo: boolean; onCreate(name: string, kind: Space["kind"]): Promise<void>; onClose(): void }) {
   const [name, setName] = useState("");
   const [kind, setKind] = useState<Space["kind"]>("team");
   const [busy, setBusy] = useState(false);
@@ -282,10 +286,10 @@ export function SpaceDialog({ onCreate, onClose }: { onCreate(name: string, kind
           setBusy(false);
         }
       }}>
-        <label>Name<input autoFocus value={name} onChange={(e) => setName(e.target.value)} required maxLength={MAX_NAME} placeholder="Customer research" /></label>
+        <label>Name<input data-first="" value={name} onChange={(e) => setName(e.target.value)} required maxLength={MAX_NAME} placeholder="Customer research" /></label>
         <fieldset className="choice">
           <legend>Who can see it</legend>
-          <label><input type="radio" name="kind" checked={kind === "team"} onChange={() => setKind("team")} /><span>The team<small>Everyone can see it and add to it</small></span></label>
+          <label><input type="radio" name="kind" checked={kind === "team"} onChange={() => setKind("team")} /><span>The team<small>{demo ? "For shared topics. In this demo, it stays in this browser" : "Everyone can see it and add to it"}</small></span></label>
           <label><input type="radio" name="kind" checked={kind === "private"} onChange={() => setKind("private")} /><span>Only me<small>Saved in this browser</small></span></label>
         </fieldset>
         {error && <p className="error" role="alert">{error}</p>}
@@ -297,26 +301,27 @@ export function SpaceDialog({ onCreate, onClose }: { onCreate(name: string, kind
 
 /* ----- right: people, then what's new ----- */
 
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const initials = (name: string) => name.split(/\s+/).slice(0, 2).map((w) => [...w][0]).join("").toUpperCase();
 
-export function Members({ list, me, picked, onPick, personal }: {
-  list: Member[]; me: string; picked: string | null; onPick(name: string | null): void; personal: boolean;
+export function Members({ ready, list, me, picked, onPick, personal }: {
+  ready: boolean; list: Member[]; me: string; picked: string | null; onPick(name: string | null): void; personal: boolean;
 }) {
   return (
     <section className="members" aria-labelledby="members">
-      <header><h2 id="members">Members</h2>{!personal && <small>{list.length}</small>}</header>
+      <header><h2 id="members">Members</h2>{!personal && ready && <small>{list.length}</small>}</header>
       {personal ? (
         <p className="meta">Only you. Teammates can&apos;t see this space, but you can copy any piece to a team space.</p>
       ) : (
         <>
-          {!list.length && <p className="meta">People show up here once they share, vote or get a to-do.</p>}
+          {ready && !list.length && <p className="meta">People show up here once they share, vote or get a to-do.</p>}
           <ul>
             {list.map((m) => (
               <li key={m.name}>
-                <button aria-pressed={picked === m.name} disabled={!m.pieces.size} title={m.pieces.size ? `Show ${m.name}'s pieces on the map` : undefined} onClick={() => onPick(picked === m.name ? null : m.name)}>
+                <button aria-pressed={picked === m.name} disabled={!m.pieces.size && !m.todo.size} title={m.pieces.size || m.todo.size ? `Show ${m.name}'s pieces on the map` : undefined} onClick={() => onPick(picked === m.name ? null : m.name)}>
                   <span className="avatar" aria-hidden>{initials(m.name)}</span>
                   <span className="who">{m.name}{m.name === me ? " (you)" : ""}<small>{m.last ? `Active ${ago(m.last)}` : "Nothing shared yet"}</small></span>
-                  <small>{m.pieces.size} {m.pieces.size === 1 ? "piece" : "pieces"}</small>
+                  <small>{!m.pieces.size && m.todo.size ? plural(m.todo.size, "to-do") : plural(m.pieces.size, "piece")}</small>
                 </button>
               </li>
             ))}
@@ -329,34 +334,90 @@ export function Members({ list, me, picked, onPick, personal }: {
 
 const SHOWN = 30;
 
-export function Recent({ pieces, colors, fresh, by, personal, open, onOpen, onNext, onClear }: {
-  pieces: Piece[]; colors: Map<string, string>; fresh: Set<string>; by: string | null; personal: boolean; open: string | null;
-  onOpen(id: string): void; onNext(): void; onClear(): void;
+/** The lower right: what's new, or what's left to do. */
+export function Activity({ ready, pieces, colors, fresh, by, me, personal, open, onOpen, onNext, onClear, onTick }: {
+  ready: boolean; pieces: Piece[]; colors: Map<string, string>; fresh: Set<string>; by: string | null; me: string; personal: boolean; open: string | null;
+  onOpen(id: string, at?: "todo"): void; onNext(): void; onClear(): void; onTick(piece: string, todo: string, done: boolean): void;
+}) {
+  const [tab, setTab] = useState<"recent" | "todo">("recent");
+  const news = pieces.filter((p) => fresh.has(p.id)).length;
+  const yours = pieces.flatMap((p) => p.todos ?? []).filter((t) => !t.done && (personal || (!!me && t.to === me))).length;
+  // Someone with tasks but nothing shared would otherwise open on an empty list.
+  useEffect(() => {
+    if (by && !pieces.some((p) => p.sources.some((s) => s.sharedBy === by))) setTab("todo");
+  }, [by]); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <section className="recent" aria-label={tab === "recent" ? "Recent additions" : "To-do"}>
+      <header>
+        <div className="heads" role="group" aria-label="Show">
+          <button aria-pressed={tab === "recent"} onClick={() => setTab("recent")}>Recent additions</button>
+          <button aria-pressed={tab === "todo"} aria-label={yours ? `To-do, ${yours} for you` : "To-do"} onClick={() => setTab("todo")}>To-do{yours > 0 && <span>{yours}</span>}</button>
+        </div>
+        {tab === "recent" && !by && news > 0 && <button className="button new" onClick={onNext}>{news} new</button>}
+      </header>
+      {by && <p className="only"><span>{tab === "recent" ? `Added by ${by}` : `For ${by}`}</span><button className="text" onClick={onClear}>Show everyone</button></p>}
+      {tab === "recent"
+        ? <Recent ready={ready} pieces={pieces} colors={colors} fresh={fresh} by={by} personal={personal} open={open} onOpen={onOpen} />
+        : <Tasks ready={ready} pieces={pieces} by={by} me={me} personal={personal} onOpen={onOpen} onTick={onTick} />}
+    </section>
+  );
+}
+
+function Recent({ ready, pieces, colors, fresh, by, personal, open, onOpen }: {
+  ready: boolean; pieces: Piece[]; colors: Map<string, string>; fresh: Set<string>; by: string | null; personal: boolean; open: string | null; onOpen(id: string): void;
 }) {
   const list = useMemo(
     () => pieces.filter((p) => !by || p.sources.some((s) => s.sharedBy === by)).sort((a, b) => b.createdAt - a.createdAt),
     [pieces, by],
   );
-  const news = pieces.filter((p) => fresh.has(p.id)).length;
   return (
-    <section className="recent" aria-labelledby="recent">
-      <header>
-        <h2 id="recent">{by ? `Added by ${by}` : "Recent additions"}</h2>
-        {by ? <button className="text" onClick={onClear}>Show all</button> : news > 0 && <button className="button new" onClick={onNext}>{news} new</button>}
-      </header>
-      {!list.length && <p className="meta">New pieces are listed here, latest first.</p>}
+    <>
+      {ready && !list.length && <p className="meta">{by ? "Nothing shared yet." : "New pieces are listed here, latest first."}</p>}
       <ul>
         {list.slice(0, SHOWN).map((p) => (
           <li key={p.id}>
             <button aria-current={open === p.id || undefined} onClick={() => onOpen(p.id)}>
               <i style={{ background: colors.get(p.topic) }} />
-              <span>{p.title}<small>{personal ? p.topic : p.sources[0].sharedBy}, {ago(p.createdAt)}</small></span>
+              <span>{p.title}<small>{p.topic}, {personal ? "" : `${p.sources[0].sharedBy}, `}{ago(p.createdAt)}</small></span>
               {fresh.has(p.id) && <b className="count">New</b>}
             </button>
           </li>
         ))}
       </ul>
       {list.length > SHOWN && <p className="meta">Showing the latest {SHOWN} of {list.length}. Search finds the rest.</p>}
-    </section>
+    </>
+  );
+}
+
+function Tasks({ ready, pieces, by, me, personal, onOpen, onTick }: {
+  ready: boolean; pieces: Piece[]; by: string | null; me: string; personal: boolean;
+  onOpen(id: string, at?: "todo"): void; onTick(piece: string, todo: string, done: boolean): void;
+}) {
+  // Ticked here stays listed, struck through, so a slip is easy to put right.
+  const [ticked, setTicked] = useState<Set<string>>(new Set());
+  const groups = useMemo(() => {
+    const m = new Map<string, { piece: Piece; todo: Todo }[]>();
+    for (const piece of pieces)
+      for (const todo of piece.todos ?? [])
+        if ((!todo.done || ticked.has(todo.id)) && (!by || todo.to === by)) m.set(todo.to, [...(m.get(todo.to) ?? []), { piece, todo }]);
+    return [...m].sort(([a], [b]) => Number(b === me) - Number(a === me) || a.localeCompare(b));
+  }, [pieces, by, me, ticked]);
+  return (
+    <div className="tasks">
+      {ready && !groups.length && <p className="meta">{by ? "No open to-dos." : "No open to-dos. Add one from any piece."}</p>}
+      {groups.map(([who, rows]) => (
+        <div key={who}>
+          {!personal && !by && <h3>{who}{who === me ? " (you)" : ""}</h3>}
+          <ul>
+            {rows.map(({ piece, todo }) => (
+              <li key={todo.id} className={todo.done ? "done" : undefined}>
+                <label><input type="checkbox" checked={todo.done} aria-label={`Done: ${todo.text}`} onChange={(e) => { setTicked(new Set(ticked).add(todo.id)); onTick(piece.id, todo.id, e.target.checked); }} /></label>
+                <button onClick={() => onOpen(piece.id, "todo")}><span>{todo.text}<small>{piece.title}</small></span></button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </div>
   );
 }

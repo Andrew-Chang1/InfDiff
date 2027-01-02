@@ -1,12 +1,14 @@
 import type { Analysis, Draft, Link, MapState, Op, Patch, Piece, Source, Strength } from "./types";
 import { LINK_KINDS } from "./types";
-import { brief, canonicalUrl, idfOf, similarity, stem, termVector, titleOverlap, words } from "./text";
+import { brief, canonicalUrl, idfOf, isCommon, similarity, stem, termVector, titleOverlap, words } from "./text";
 
 export const linkId = (a: string, b: string) => (a < b ? `${a}~${b}` : `${b}~${a}`);
 export const newId = () => crypto.randomUUID().replaceAll("-", "").slice(0, 12);
 
 const DAY = 86_400_000;
 const MAX_AUTO_LINKS = 6;
+/** Where a piece goes when its words don't clearly fit a topic. Better than a wrong guess. */
+export const UNSORTED = "Unsorted";
 export const MAX_TODOS = 50;
 export const THRESHOLDS = { duplicate: 0.7, strong: 0.34, medium: 0.19, weak: 0.09, topic: 0.11 };
 
@@ -25,6 +27,31 @@ export function nearest(state: MapState, draft: Pick<Draft, "title" | "text" | "
   return { terms, ranked };
 }
 
+/**
+ * Keeps the matches that say something about the subject. One shared word isn't enough, unless the match
+ * is strong, or that word names the topic or runs through several of its pieces.
+ */
+function related(state: MapState, draft: Pick<Draft, "title" | "text" | "note">) {
+  const { terms, ranked } = nearest(state, draft);
+  const names = new Map([...new Set(state.pieces.map((p) => p.topic))].map((t) => [t, new Set(words(t).map(stem))]));
+  const spread = (term: string, topic: string) => state.pieces.filter((p) => p.topic === topic && term in p.terms).length;
+  const matches = ranked.flatMap((r) => {
+    const shared = r.shared.filter((t) => !isCommon(t));
+    const topic = r.piece.topic;
+    const solid =
+      (shared.length > 1 && r.score >= THRESHOLDS.weak) ||
+      (shared.length === 1 &&
+        (r.score >= THRESHOLDS.strong ||
+          (r.score >= THRESHOLDS.topic && (names.get(topic)!.has(shared[0]) || spread(shared[0], topic) > 1))));
+    return solid ? [{ ...r, shared }] : [];
+  });
+  // Using the topic's own name, in the title or often in the text, is the clearest sign of all.
+  const often = Math.max(1.6, Math.max(0, ...Object.values(terms)) / 2);
+  const named = [...names].filter(([t, n]) => t !== UNSORTED && [...n].some((w) => (terms[w] ?? 0) >= often && !isCommon(w))).map(([t]) => t);
+  const best = matches.find((m) => named.includes(m.piece.topic)) ?? matches[0];
+  return { ranked, matches, topic: named.length && !named.includes(best?.piece.topic ?? "") ? named[0] : best?.piece.topic ?? UNSORTED };
+}
+
 /** Stems are not readable, so look the word back up in the text it came from. */
 function readable(shared: string[], text: string): string[] {
   const seen = words(text);
@@ -35,7 +62,7 @@ function readable(shared: string[], text: string): string[] {
 }
 
 function autoAnalysis(state: MapState, draft: Draft): Analysis {
-  const { terms, ranked } = nearest(state, draft);
+  const { ranked, matches, topic } = related(state, draft);
   const key = draft.url && canonicalUrl(draft.url);
   const sameUrl =
     key && state.pieces.find((p) => p.sources.some((s) => s.url && canonicalUrl(s.url) === key));
@@ -47,8 +74,7 @@ function autoAnalysis(state: MapState, draft: Draft): Analysis {
         (r.score >= THRESHOLDS.duplicate && titleOverlap(r.piece.title, draft.title) >= 0.35)),
   );
   const body = `${draft.title} ${draft.text} ${draft.note}`;
-  const links = ranked
-    .filter((r) => r.score >= THRESHOLDS.weak)
+  const links = matches
     .slice(0, MAX_AUTO_LINKS)
     .map((r) => {
       const common = readable(r.shared, body);
@@ -60,13 +86,10 @@ function autoAnalysis(state: MapState, draft: Draft): Analysis {
         label: common.length ? `Both cover ${common.join(", ")}` : "Similar wording",
       };
     });
-  const best = ranked[0];
-  const topTerm = readable(Object.keys(terms), body)[0] ?? "general";
   return {
     title: draft.title,
     summary: brief(draft.text),
-    topic:
-      best && best.score >= THRESHOLDS.topic ? best.piece.topic : topTerm[0].toUpperCase() + topTerm.slice(1),
+    topic,
     duplicateOf: (sameUrl || near?.piece)?.id ?? null,
     links,
   };
@@ -244,7 +267,7 @@ export function computePatch(state: MapState, op: Op): Patch {
       find(op.a);
       find(op.b);
       if (op.a === op.b) throw new OpError("Pick a different piece to connect.");
-      if (![1, 2, 3].includes(op.strength) || !LINK_KINDS.includes(op.kind)) throw new OpError("Unknown link type.");
+      if (![1, 2, 3].includes(op.strength) || !LINK_KINDS.includes(op.kind)) throw new OpError("Unknown connection type.");
       const id = linkId(op.a, op.b);
       const old = state.links.find((l) => l.id === id);
       const label = clip(op.label, 140) || op.kind;

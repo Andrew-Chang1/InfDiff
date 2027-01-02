@@ -17,5 +17,5 @@ it("cleans space names and refuses blanks and repeats", () => {
   expect(spaceName("  Q3   plans ", have)).toBe("Q3 plans");
   expect(() => spaceName("  ", have)).toThrow(/name/);
   expect(() => spaceName("research", have)).toThrow(/already/);
-  expect(() => spaceName("my map", have)).toThrow(/already/);
+  expect(() => spaceName("my space", have)).toThrow(/already/);
 });

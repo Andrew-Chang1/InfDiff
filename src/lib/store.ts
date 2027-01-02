@@ -95,7 +95,7 @@ export const addSpace = (name: unknown, by: string) =>
 const own = async (id: string) => {
   const have = await spaces();
   const space = have.find((s) => s.id === id);
-  if (id === TEAM.id) throw new OpError("The team map can't be renamed or deleted.");
+  if (id === TEAM.id) throw new OpError("The team space can't be renamed or deleted.");
   if (!space) throw new OpError("That space has been deleted.");
   return { space, others: have.filter((s) => s.id !== id) };
 };
